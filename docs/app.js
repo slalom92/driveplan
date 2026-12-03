@@ -430,7 +430,28 @@ function bind() {
 }
 
 /* ───────── 시작 ───────── */
+/**
+ * 설정 링크: …/driveplan/#api=<웹앱 URL>&token=<토큰>
+ * '#' 뒤의 값은 서버로 전송되지 않으며, 한 번 열면 이 기기에 저장한 뒤 주소창에서 지웁니다.
+ */
+function applySetupLink() {
+  if (!location.hash.includes('token=')) return;
+  const p = new URLSearchParams(location.hash.slice(1));
+  const apiUrl = (p.get('api') || '').trim();
+  const token = (p.get('token') || '').trim();
+  history.replaceState(null, '', location.pathname + location.search);
+  if (!/^https:\/\/script\.google\.com\/macros\/s\/[^/]+\/exec$/.test(apiUrl) || !token) {
+    toast('설정 링크 형식이 올바르지 않아요.');
+    return;
+  }
+  S.settings.apiUrl = apiUrl;
+  S.settings.token = token;
+  saveLocal();
+  toast('✓ 이 기기에 연결 설정을 저장했어요.');
+}
+
 function init() {
+  applySetupLink();
   const d = new Date();
   $('#today').textContent = `${d.getMonth() + 1}월 ${d.getDate()}일 (${'일월화수목금토'[d.getDay()]})`;
   bind();
