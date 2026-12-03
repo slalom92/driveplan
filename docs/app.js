@@ -461,8 +461,18 @@ function applySetupLink() {
   toast('✓ 이 기기에 연결 설정을 저장했어요.');
 }
 
-function init() {
+/** PC에서 localhost로 열 때만: docs/config.local.js(깃에 안 올라감)가 있으면 그 값을 사용 */
+async function loadLocalConfig() {
+  if (!/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) return;
+  try {
+    const cfg = (await import('./config.local.js')).default;
+    if (cfg && cfg.apiUrl && cfg.token) { Object.assign(S.settings, cfg); saveLocal(); }
+  } catch { /* 파일이 없으면 설정 창으로 입력 */ }
+}
+
+async function init() {
   applySetupLink();
+  await loadLocalConfig();
   const d = new Date();
   $('#today').textContent = `${d.getMonth() + 1}월 ${d.getDate()}일 (${'일월화수목금토'[d.getDay()]})`;
   bind();
