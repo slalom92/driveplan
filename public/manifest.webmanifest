@@ -1,8 +1,8 @@
 {
   "name": "하원 경로",
   "short_name": "하원경로",
-  "start_url": "./",
-  "scope": "./",
+  "start_url": "/",
+  "scope": "/",
   "display": "standalone",
   "background_color": "#f6f5f1",
   "theme_color": "#ffc400",

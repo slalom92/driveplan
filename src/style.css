@@ -122,10 +122,12 @@ dialog::backdrop { background: rgba(0,0,0,.45); }
 #formSettings input:not([type=checkbox]), #formSettings select { padding: 11px 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--bg); font-weight: 400; min-width: 0; }
 #formSettings .check { display: flex; align-items: center; gap: 8px; font-weight: 600; }
 #formSettings .check input { width: 22px; height: 22px; }
-fieldset { border: 1px solid var(--line); border-radius: 12px; display: grid; gap: 8px; padding: 10px 12px 12px; margin: 0; }
+fieldset { border: 1px solid var(--line); border-radius: 12px; display: grid; gap: 8px; padding: 10px 12px 12px; margin: 0; min-width: 0; }
+#formSettings > * { min-width: 0; }
 legend { font-weight: 700; font-size: 15px; padding: 0 4px; }
 .row { display: flex; gap: 8px; }
-.row input { flex: 1; }
+.row input { flex: 1; min-width: 0; width: 0; }
+fieldset > * { min-width: 0; }
 .hint { color: var(--sub); font-size: 13px; }
 .dlg-actions { display: flex; gap: 8px; }
 .dlg-actions .primary { flex: 1; }

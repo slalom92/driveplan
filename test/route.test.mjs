@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { buildMatrix, solveOrder, pathCost, chunkLegs, groupStops, naverNavUrl, androidIntent, haversine } from '../docs/route.js';
+import { buildMatrix, solveOrder, pathCost, chunkLegs, groupStops, naverNavUrl, androidIntent, haversine } from '../src/route.js';
 
 let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
 const pts = (n) => Array.from({ length: n }, () => ({ lat: 37.5 + rnd() * 0.05, lng: 127.0 + rnd() * 0.06 }));
@@ -33,7 +33,7 @@ console.log('정확해 검증 30건 통과');
 { const P = pts(14); const M = buildMatrix(P, null); const S = Array.from({ length: 13 }, (_, i) => i + 1);
   const t0 = performance.now(); solveOrder(M, S); console.log('13곳 정확해', (performance.now() - t0).toFixed(0) + 'ms'); }
 // 휴리스틱 vs 정확해
-{ const { _heuristic } = await import('../docs/route.js'); let worst = 0;
+{ const { _heuristic } = await import('../src/route.js'); let worst = 0;
   for (let t = 0; t < 40; t++) { const P = pts(13); const M = buildMatrix(P, null); const S = Array.from({ length: 12 }, (_, i) => i + 1);
     const end = t % 2 ? null : 12; const S2 = end ? S.slice(0, 11) : S; const tail = end ? [end] : [];
     const ex = pathCost(M, [0, ...solveOrder(M, S2, 0, end), ...tail]); const he = pathCost(M, [0, ..._heuristic(M, S2, 0, end), ...tail]);

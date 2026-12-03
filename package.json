@@ -1,0 +1,19 @@
+{
+  "name": "driveplan",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "description": "학원 하원 차량 경로 최적화 웹앱 (구글 시트 + 네이버지도)",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "test": "node test/route.test.mjs && node test/proxy.test.mjs && node test/gas.test.cjs"
+  },
+  "devDependencies": {
+    "vite": "^7.0.0"
+  },
+  "engines": {
+    "node": ">=20.19"
+  }
+}

@@ -6,11 +6,11 @@
   <meta name="theme-color" content="#ffc400">
   <meta name="robots" content="noindex">
   <title>하원 경로</title>
-  <link rel="manifest" href="manifest.webmanifest">
-  <link rel="icon" href="icon-192.png">
-  <link rel="apple-touch-icon" href="icon-192.png">
-  <link rel="stylesheet" href="style.css?v=3">
-  <script type="module" src="app.js?v=3"></script>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icon-192.png">
+  <link rel="apple-touch-icon" href="/icon-192.png">
+  <link rel="stylesheet" href="/src/style.css">
+  <script type="module" src="/src/app.js"></script>
 </head>
 <body>
   <header class="top">
@@ -63,13 +63,6 @@
   <dialog id="dlgSettings">
     <form method="dialog" id="formSettings">
       <h2>설정</h2>
-      <label>Apps Script 웹 앱 URL
-        <input name="apiUrl" type="url" placeholder="https://script.google.com/macros/s/…/exec" required>
-        <small class="hint">설정 링크(…#api=…&amp;token=…)를 통째로 붙여넣어도 돼요.</small>
-      </label>
-      <label>토큰 (API_TOKEN)
-        <input name="token" type="password" autocomplete="off" required>
-      </label>
       <label>내비 앱
         <select name="app">
           <option value="naver">네이버지도 (경유지 지원)</option>

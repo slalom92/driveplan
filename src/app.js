@@ -1,6 +1,6 @@
 import {
   buildMatrix, solveOrder, pathCost, groupStops, chunkLegs, navUrl, androidIntent, APPS,
-} from './route.js?v=3';
+} from './route.js';
 
 /* ───────── 저장소 ───────── */
 const store = {
@@ -8,9 +8,11 @@ const store = {
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* 저장 불가 환경 */ } },
 };
 
-const DEFAULTS = { apiUrl: '', token: '', app: 'naver', via: 5, academy: null, returnToAcademy: false };
+const DEFAULTS = { app: 'naver', via: 5, academy: null, returnToAcademy: false };
+// 예전 버전에서 기기에 저장했던 URL·토큰은 지움 (이제 서버 환경변수에서만 사용)
+const { apiUrl: _u, token: _t, ...savedSettings } = store.get('hawon.settings', {});
 const S = {
-  settings: { ...DEFAULTS, ...store.get('hawon.settings', {}) },
+  settings: { ...DEFAULTS, ...savedSettings },
   students: store.get('hawon.students', []),
   checked: new Set(store.get('hawon.checked', [])),
   dirty: store.get('hawon.dirty', false),
@@ -44,22 +46,34 @@ function busy(text) {
   $('#busyText').textContent = text || '';
 }
 
-async function api(action, payload = {}) {
-  const { apiUrl, token } = S.settings;
-  if (!apiUrl) throw new Error('설정에서 웹 앱 URL과 토큰을 먼저 입력하세요.');
+/**
+ * 같은 사이트의 서버 함수(/api/sheet)를 호출합니다.
+ * Apps Script URL과 토큰은 서버 환경변수에만 있고 브라우저로는 내려오지 않습니다.
+ */
+async function api(action, payload = {}, retried = false) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 60000);
   try {
-    // 헤더 없이 문자열 본문 → 브라우저 사전요청(CORS preflight) 없이 Apps Script로 전송
-    const res = await fetch(apiUrl, { method: 'POST', body: JSON.stringify({ action, token, ...payload }), signal: ctrl.signal });
+    const headers = { 'content-type': 'application/json' };
+    const pw = store.get('hawon.pw', '');
+    if (pw) headers['x-app-password'] = pw;
+    const res = await fetch('/api/sheet', { method: 'POST', headers, body: JSON.stringify({ action, ...payload }), signal: ctrl.signal });
     let data;
-    try { data = await res.json(); } catch { throw new Error('응답을 읽지 못했어요. 웹 앱 URL과 배포 설정(액세스: 모든 사용자)을 확인하세요.'); }
+    try { data = await res.json(); } catch {
+      throw new Error(res.status === 404
+        ? '서버 함수(/api/sheet)를 찾지 못했어요. npm run dev 또는 Vercel 배포 주소로 열어 주세요.'
+        : `서버 응답을 읽지 못했어요 (HTTP ${res.status}).`);
+    }
+    if (res.status === 401 && data.needPassword && !retried) {
+      const input = window.prompt(pw ? '비밀번호가 틀렸어요. 다시 입력하세요.' : '비밀번호를 입력하세요.');
+      if (input) { store.set('hawon.pw', input.trim()); return api(action, payload, true); }
+    }
     if (!data.ok) throw new Error(data.error || '알 수 없는 오류');
     if (data.warnings && data.warnings.length) toast(data.warnings.join('\n'), { ms: 6000 });
     return data;
   } catch (e) {
     if (e.name === 'AbortError') throw new Error('응답이 너무 늦어요. 잠시 후 다시 시도하세요.');
-    if (e instanceof TypeError) throw new Error('서버에 연결하지 못했어요. 인터넷 연결과 웹 앱 URL을 확인하세요.');
+    if (e instanceof TypeError) throw new Error('서버에 연결하지 못했어요. 인터넷 연결을 확인하세요.');
     throw e;
   } finally {
     clearTimeout(timer);
@@ -105,7 +119,6 @@ const legSize = () => (S.settings.app === 'naver' ? Number(S.settings.via) + 1 :
 
 /* ───────── 학생 목록 ───────── */
 async function loadStudents({ quiet = false } = {}) {
-  if (!S.settings.apiUrl) return;
   if (!quiet) busy('학생 목록 불러오는 중…');
   try {
     const data = await api('list');
@@ -136,8 +149,7 @@ function renderStudents() {
   const q = S.search.trim();
   const list = S.students.filter((s) => !q || s.name.includes(q));
   const bad = S.students.filter((s) => s.lat == null);
-  if (!S.settings.apiUrl) showListMsg('⚙︎ 설정에서 웹 앱 URL과 토큰을 입력하세요.', true);
-  else if (!S.students.length) showListMsg('시트에 학생이 없어요. "학원생 이름"과 "목적지" 열을 확인하세요.');
+  if (!S.students.length) showListMsg('시트에 학생이 없어요. "학원생 이름"과 "목적지" 열을 확인하세요.');
   else if (bad.length) showListMsg(`주소를 찾지 못한 학생: ${bad.map((s) => s.name).join(', ')}\n시트의 목적지를 도로명주소로 고치거나 위도·경도를 직접 넣어 주세요.`, true);
   else showListMsg('');
 
@@ -386,44 +398,31 @@ function bind() {
   };
   const open = () => {
     const st = S.settings;
-    f.apiUrl.value = st.apiUrl; f.token.value = st.token; f.app.value = st.app; f.via.value = String(st.via);
+    f.app.value = st.app; f.via.value = String(st.via);
     f.academyAddr.value = st.academy ? st.academy.addr : ''; f.returnToAcademy.checked = !!st.returnToAcademy;
     academyDraft = st.academy; showAcademy(); syncNaver();
     dlg.showModal();
   };
   $('#btnSettings').addEventListener('click', open);
   f.app.addEventListener('change', syncNaver);
-  f.apiUrl.addEventListener('input', () => {
-    const cfg = parseSetupLink(f.apiUrl.value);
-    if (!cfg) return;
-    f.apiUrl.value = cfg.apiUrl;
-    f.token.value = cfg.token;
-    toast('설정 링크에서 URL과 토큰을 채웠어요. [저장]을 누르세요.');
-  });
   f.academyAddr.addEventListener('input', () => { academyDraft = null; showAcademy(); });
-  const draftApi = () => ({ apiUrl: f.apiUrl.value.trim(), token: f.token.value.trim() });
   $('#btnFindAcademy').addEventListener('click', async () => {
     const q = f.academyAddr.value.trim();
     if (!q) return;
-    const prev = { ...S.settings };
-    Object.assign(S.settings, draftApi());
     try {
       const { point } = await api('geocode', { q });
       if (!point) { toast('주소를 찾지 못했어요. 도로명주소로 입력해 보세요.'); return; }
       academyDraft = { addr: q, lat: point.lat, lng: point.lng };
       showAcademy();
-    } catch (e) { toast(e.message, { ms: 6000 }); } finally { S.settings = prev; }
+    } catch (e) { toast(e.message, { ms: 6000 }); }
   });
   $('#btnTest').addEventListener('click', async () => {
-    const prev = { ...S.settings };
-    Object.assign(S.settings, draftApi());
-    try { const d = await api('list'); toast(`✓ 연결 성공 — 학생 ${d.students.length}명`); } catch (e) { toast(e.message, { ms: 6000 }); } finally { S.settings = prev; }
+    try { const d = await api('list'); toast(`✓ 연결 성공 — 학생 ${d.students.length}명`); } catch (e) { toast(e.message, { ms: 6000 }); }
   });
   dlg.addEventListener('close', () => {
     if (dlg.returnValue !== 'ok') return;
-    const changedApi = draftApi().apiUrl !== S.settings.apiUrl || draftApi().token !== S.settings.token;
     S.settings = {
-      ...S.settings, ...draftApi(),
+      ...S.settings,
       app: f.app.value, via: Number(f.via.value),
       academy: f.academyAddr.value.trim() ? academyDraft : null,
       returnToAcademy: f.returnToAcademy.checked,
@@ -432,54 +431,17 @@ function bind() {
     saveLocal();
     renderStudents();
     renderRoute();
-    if (changedApi) loadStudents();
   });
 }
 
 /* ───────── 시작 ───────── */
-/**
- * 설정 링크: …/driveplan/#api=<웹앱 URL>&token=<토큰>
- * '#' 뒤의 값은 서버로 전송되지 않으며, 한 번 열면 이 기기에 저장한 뒤 주소창에서 지웁니다.
- */
-function parseSetupLink(text) {
-  const i = String(text || '').indexOf('#');
-  if (i < 0 || !text.includes('token=')) return null;
-  const p = new URLSearchParams(text.slice(i + 1));
-  const apiUrl = (p.get('api') || '').trim();
-  const token = (p.get('token') || '').trim();
-  if (!/^https:\/\/script\.google\.com\/macros\/s\/[^/]+\/exec$/.test(apiUrl) || !token) return null;
-  return { apiUrl, token };
-}
-
-function applySetupLink() {
-  if (!location.hash.includes('token=')) return;
-  const cfg = parseSetupLink(location.href);
-  history.replaceState(null, '', location.pathname + location.search);
-  if (!cfg) { toast('설정 링크 형식이 올바르지 않아요.'); return; }
-  Object.assign(S.settings, cfg);
-  saveLocal();
-  toast('✓ 이 기기에 연결 설정을 저장했어요.');
-}
-
-/** PC에서 localhost로 열 때만: docs/config.local.js(깃에 안 올라감)가 있으면 그 값을 사용 */
-async function loadLocalConfig() {
-  if (!/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) return;
-  try {
-    const cfg = (await import('./config.local.js')).default;
-    if (cfg && cfg.apiUrl && cfg.token) { Object.assign(S.settings, cfg); saveLocal(); }
-  } catch { /* 파일이 없으면 설정 창으로 입력 */ }
-}
-
-async function init() {
-  applySetupLink();
-  await loadLocalConfig();
+function init() {
   const d = new Date();
   $('#today').textContent = `${d.getMonth() + 1}월 ${d.getDate()}일 (${'일월화수목금토'[d.getDay()]})`;
   bind();
   renderStudents();
   renderRoute();
   if (S.trip && remaining().length) switchTab('route');
-  if (!S.settings.apiUrl) $('#btnSettings').click();
-  else loadStudents({ quiet: S.students.length > 0 });
+  loadStudents({ quiet: S.students.length > 0 });
 }
 init();
