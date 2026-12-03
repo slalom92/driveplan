@@ -68,3 +68,15 @@ r = post({ action: 'save', token: 'tok', sheet: '수원점', checked: [{ row: 2,
 assert.ok(r.ok, r.error); assert.equal(suwon.data[1][2], 'O');
 console.log('운행기록:', JSON.stringify(sheets['운행기록'].data.map((x) => x.slice(1))));
 console.log('지점 테스트 통과');
+
+// 목적지 직접 수정
+r = post({ action: 'updateDest', token: 'tok', sheet: '수원점', row: 2, name: '박수원', dest: '경기 수원시 영통구 광교중앙로 140', lat: 37.288, lng: 127.051 });
+assert.ok(r.ok, r.error); assert.equal(r.student.dest, '경기 수원시 영통구 광교중앙로 140');
+console.log('수정된 행:', JSON.stringify(suwon.data[1]));
+assert.equal(suwon.data[1][1], '경기 수원시 영통구 광교중앙로 140'); assert.equal(suwon.data[1][3], 37.288);
+r = post({ action: 'list', token: 'tok', sheet: '수원점' }); assert.equal(r.students[0].lat, 37.288);   // 다시 찾지 않고 유지
+r = post({ action: 'updateDest', token: 'tok', sheet: '수원점', row: 2, name: '다른이름', dest: 'x', lat: 37.2, lng: 127 }); assert.equal(r.ok, false);
+r = post({ action: 'updateDest', token: 'tok', sheet: '수원점', row: 2, name: '박수원', dest: '서울 중구 세종대로 110' }); // 좌표 없음 → 서버에서 찾음
+assert.ok(r.ok, r.error); assert.equal(r.student.lat, 37.5665);
+r = post({ action: 'updateDest', token: 'tok', sheet: '수원점', row: 2, name: '박수원', dest: '없는주소' }); assert.equal(r.ok, false); console.log('못 찾음:', r.error);
+console.log('목적지 수정 테스트 통과');

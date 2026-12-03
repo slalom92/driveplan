@@ -46,6 +46,7 @@ function doPost(e) {
     switch (body.action) {
       case 'list':    result = listStudents_(body.sheet); break;
       case 'save':    result = saveBoarding_(body.checked, body.sheet); break;
+      case 'updateDest': result = updateDest_(body); break;
       case 'geocode': result = { point: geocode_(String(body.q || '')) }; break;
       case 'matrix':  result = roadMatrix_(body.points); break;
       default: throw new Error('알 수 없는 요청입니다: ' + body.action);
@@ -240,6 +241,42 @@ function saveBoarding_(checked, sheetName) {
     log.appendRow([new Date(), sh.getName(), checked.map(function (c) { return c.name; }).join(', '), checked.length]);
 
     return { saved: checked.length, sheet: sh.getName() };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * 웹앱에서 직접 입력한 주소로 한 학생의 목적지를 바꿈
+ * p: { sheet, row, name, dest, lat?, lng? } — lat/lng가 없거나 이상하면 여기서 다시 찾음
+ */
+function updateDest_(p) {
+  const dest = String(p.dest || '').trim();
+  if (!dest) throw new Error('주소가 비어 있습니다.');
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    const sh = getSheet_(p.sheet);
+    const cols = ensureCols_(sh);
+    const row = Number(p.row);
+    if (!(row >= 2) || row > sh.getLastRow()) throw new Error('학생 행을 찾지 못했습니다. 새로고침 후 다시 시도하세요.');
+    const r = sh.getRange(row, 1, 1, Math.max(sh.getLastColumn(), cols.geo)).getValues()[0];
+    const name = String(r[cols.name - 1]).trim();
+    if (name !== String(p.name || '').trim()) {
+      throw new Error('시트 내용이 바뀌었습니다. 새로고침한 뒤 다시 저장하세요. (' + p.name + ')');
+    }
+    let lat = Number(p.lat), lng = Number(p.lng);
+    const inKorea = lat > 33 && lat < 39.5 && lng > 124 && lng < 132;
+    if (!inKorea) {
+      const pt = geocode_(dest);
+      if (!pt) throw new Error('주소를 찾지 못했습니다: ' + dest);
+      lat = pt.lat; lng = pt.lng;
+    }
+    sh.getRange(row, cols.dest).setValue(dest);
+    sh.getRange(row, cols.lat).setValue(lat);
+    sh.getRange(row, cols.lng).setValue(lng);
+    sh.getRange(row, cols.geo).setValue(dest);
+    return { student: { row: row, name: name, dest: dest, lat: lat, lng: lng, boarded: isBoarded_(r[cols.board - 1]) } };
   } finally {
     lock.releaseLock();
   }

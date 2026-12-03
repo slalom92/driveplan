@@ -18,7 +18,8 @@ const S = {
   dirty: store.get('hawon.dirty', false),
   trip: store.get('hawon.trip', null),
   sheets: store.get('hawon.sheets', []),
-  cache: store.get('hawon.cache', {}),   // 지점별 마지막 학생 목록 (지점 전환 시 바로 표시)
+  cache: store.get('hawon.cache', {}),
+  overrides: store.get('hawon.overrides', {}), // { 지점: { 학생키: {dest, lat, lng, date} } } — 오늘만 쓰는 주소   // 지점별 마지막 학생 목록 (지점 전환 시 바로 표시)
   search: '',
 };
 const saveLocal = () => {
@@ -29,13 +30,46 @@ const saveLocal = () => {
   store.set('hawon.trip', S.trip);
   store.set('hawon.sheets', S.sheets);
   store.set('hawon.cache', S.cache);
+  store.set('hawon.overrides', S.overrides);
 };
 
 /* ───────── 도우미 ───────── */
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const keyOf = (s) => `${s.row}|${s.name}`;
-const selKey = () => `${S.settings.sheet}:${[...S.checked].sort().join(',')}`;
+
+/* ───────── 오늘만 쓰는 주소 ───────── */
+const todayStr = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+const overrideOf = (s) => (S.overrides[S.settings.sheet] || {})[keyOf(s)] || null;
+/** 경로·화면에 실제로 쓸 학생 정보 (오늘만 주소가 있으면 그걸로) */
+function eff(s) {
+  const o = overrideOf(s);
+  return o ? { ...s, dest: o.dest, lat: o.lat, lng: o.lng, override: true } : s;
+}
+function setOverride(s, f) {
+  (S.overrides[S.settings.sheet] ||= {})[keyOf(s)] = { dest: f.dest, lat: f.lat, lng: f.lng, date: todayStr() };
+}
+function clearOverride(s) {
+  const m = S.overrides[S.settings.sheet];
+  if (m) { delete m[keyOf(s)]; if (!Object.keys(m).length) delete S.overrides[S.settings.sheet]; }
+}
+/** 날짜가 지난 '오늘만' 주소는 자동으로 지움 */
+function purgeOverrides() {
+  const t = todayStr();
+  for (const sh of Object.keys(S.overrides)) {
+    for (const k of Object.keys(S.overrides[sh])) if (S.overrides[sh][k].date !== t) delete S.overrides[sh][k];
+    if (!Object.keys(S.overrides[sh]).length) delete S.overrides[sh];
+  }
+}
+
+const selKey = () => {
+  const ov = S.overrides[S.settings.sheet] || {};
+  const keys = [...S.checked].sort().map((k) => (ov[k] ? `${k}@${ov[k].lat},${ov[k].lng}` : k));
+  return `${S.settings.sheet}:${keys.join(',')}`;
+};
 
 let toastTimer;
 function toast(msg, { html = false, ms = 3500 } = {}) {
@@ -199,14 +233,15 @@ function showListMsg(text, warn = false) {
 function renderStudents() {
   const q = S.search.trim();
   const list = S.students.filter((s) => !q || s.name.includes(q));
-  const bad = S.students.filter((s) => s.lat == null);
+  const bad = S.students.map(eff).filter((s) => s.lat == null);
   if (S.oldScript) showListMsg('Apps Script가 예전 버전이라 지점 목록을 받지 못했어요.\nApps Script 편집기에 최신 Code.gs를 붙여넣고 [배포 › 배포 관리 › ✏️ › 버전: 새 버전 › 배포]를 해 주세요. (새 배포를 만들면 URL이 바뀌어요)', true);
   else if (!S.students.length && !S.sheets.length) showListMsg('학생 목록을 불러오는 중이에요…');
   else if (!S.students.length) showListMsg('시트에 학생이 없어요. "학원생 이름"과 "목적지" 열을 확인하세요.');
-  else if (bad.length) showListMsg(`주소를 찾지 못한 학생: ${bad.map((s) => s.name).join(', ')}\n시트의 목적지를 도로명주소로 고치거나 위도·경도를 직접 넣어 주세요.`, true);
+  else if (bad.length) showListMsg(`주소를 찾지 못한 학생: ${bad.map((s) => s.name).join(', ')}\n각 학생의 [주소] 버튼으로 바로 고칠 수 있어요.`, true);
   else showListMsg('');
 
-  $('#studentList').innerHTML = list.map((s) => {
+  $('#studentList').innerHTML = list.map((orig) => {
+    const s = eff(orig);
     const k = keyOf(s);
     const on = S.checked.has(k);
     const map = s.lat != null
@@ -215,8 +250,8 @@ function renderStudents() {
     return `<li class="stu${on ? ' on' : ''}">
       <label><input type="checkbox" data-key="${esc(k)}"${on ? ' checked' : ''}>
         <span class="name">${esc(s.name)}</span>
-        <span class="dest${s.lat == null ? ' bad' : ''}">${esc(s.dest || '목적지 없음')}${s.lat == null ? ' · 위치 못 찾음' : ''}</span>
-      </label>${map}</li>`;
+        <span class="dest${s.lat == null ? ' bad' : ''}">${s.override ? '<span class="badge-today">오늘만</span>' : ''}${esc(s.dest || '목적지 없음')}${s.lat == null ? ' · 위치 못 찾음' : ''}</span>
+      </label><button type="button" class="edit" data-edit="${esc(k)}" aria-label="${esc(s.name)} 주소 바꾸기">주소</button>${map}</li>`;
   }).join('');
   updateCounts();
 }
@@ -249,7 +284,7 @@ async function makeRoute({ remainingOnly = false } = {}) {
   } else {
     busy('승차여부 저장 중…');
     try { await saveBoarding(); } catch (e) { toast(`시트 저장 실패: ${e.message}\n경로는 계속 만들어요.`, { ms: 6000 }); }
-    const sel = S.students.filter((s) => S.checked.has(keyOf(s)));
+    const sel = S.students.filter((s) => S.checked.has(keyOf(s))).map(eff);
     const missing = sel.filter((s) => s.lat == null);
     if (missing.length) toast(`위치를 모르는 ${missing.map((s) => s.name).join(', ')}은(는) 경로에서 빠졌어요.`, { ms: 6000 });
     stops = groupStops(sel.filter((s) => s.lat != null));
@@ -402,6 +437,8 @@ function bind() {
     updateCounts();
   });
   $('#search').addEventListener('input', (e) => { S.search = e.target.value; renderStudents(); });
+  bindAddressEditor();
+  document.querySelectorAll('dialog [data-close]').forEach((b) => b.addEventListener('click', () => b.closest('dialog').close('cancel')));
   $('#btnAll').addEventListener('click', () => {
     S.students.filter((s) => !S.search || s.name.includes(S.search)).forEach((s) => S.checked.add(keyOf(s)));
     S.dirty = true; saveLocal(); renderStudents();
@@ -490,8 +527,104 @@ function bind() {
   });
 }
 
+/* ───────── 주소 직접 입력 ───────── */
+function bindAddressEditor() {
+  const dlg = $('#dlgAddr');
+  const form = $('#formAddr');
+  const confirmDlg = $('#dlgConfirm');
+  const result = $('#addrResult');
+  const applyBtn = $('#btnAddrApply');
+  let editing = null;
+  let found = null;
+  const say = (t) => { result.hidden = !t; result.textContent = t || ''; };
+
+  $('#studentList').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-edit]');
+    if (!b) return;
+    editing = S.students.find((x) => keyOf(x) === b.dataset.edit);
+    if (!editing) return;
+    found = null;
+    const o = overrideOf(editing);
+    $('#addrTitle').textContent = `${editing.name} 목적지`;
+    $('#addrOrig').textContent = `시트 주소: ${editing.dest || '(없음)'}${o ? `\n오늘만 주소: ${o.dest}` : ''}`;
+    form.addr.value = o ? o.dest : '';
+    $('#btnAddrReset').hidden = !o;
+    say('');
+    dlg.showModal();
+    form.addr.focus();
+  });
+
+  // [주소 확인] 또는 키보드 Enter → 주소 검색 → 확인창
+  form.addEventListener('submit', async (e) => {
+    if (e.submitter && e.submitter.value === 'cancel') return;
+    e.preventDefault();
+    const q = form.addr.value.trim();
+    if (!q) { say('주소를 입력하세요.'); return; }
+    applyBtn.disabled = true;
+    applyBtn.textContent = '찾는 중…';
+    try {
+      const { point } = await api('geocode', { q });
+      if (!point) { say('주소를 찾지 못했어요. 시·구·도로명·건물번호로 입력해 보세요.'); return; }
+      found = { dest: q, lat: point.lat, lng: point.lng };
+      dlg.close();
+      $('#confirmText').innerHTML = `
+        <b>${esc(editing.name)}</b>
+        <span class="hint">시트</span><span>${esc(editing.dest || '(없음)')}</span>
+        <span class="hint">새 주소</span><span class="new">${esc(found.dest)}</span>
+        <a href="https://map.kakao.com/link/map/${encodeURIComponent(editing.name)},${found.lat},${found.lng}" target="_blank" rel="noopener">📍 지도에서 위치 확인</a>`;
+      confirmDlg.returnValue = '';
+      confirmDlg.showModal();
+    } catch (err) {
+      say(err.message);
+    } finally {
+      applyBtn.disabled = false;
+      applyBtn.textContent = '주소 확인';
+    }
+  });
+
+  $('#btnAddrReset').addEventListener('click', () => {
+    if (!editing) return;
+    clearOverride(editing);
+    saveLocal();
+    dlg.close();
+    renderStudents();
+    toast('시트 주소로 되돌렸어요.');
+  });
+
+  confirmDlg.addEventListener('close', async () => {
+    const choice = confirmDlg.returnValue;
+    const s = editing;
+    const f = found;
+    if (!s || !f || (choice !== 'sheet' && choice !== 'today')) return;
+    if (choice === 'today') {
+      setOverride(s, f);
+      toast('오늘 경로에만 새 주소를 써요. 시트는 그대로예요.');
+    } else {
+      busy('시트에 저장 중…');
+      try {
+        const { student } = await api('updateDest', {
+          sheet: S.settings.sheet, row: s.row, name: s.name, dest: f.dest, lat: f.lat, lng: f.lng,
+        });
+        Object.assign(s, { dest: student.dest, lat: student.lat, lng: student.lng });
+        clearOverride(s);
+        if (S.settings.sheet) S.cache[S.settings.sheet] = S.students;
+        toast('스프레드시트의 목적지를 바꿨어요.');
+      } catch (err) {
+        setOverride(s, f);
+        const old = /알 수 없는 요청|잘못된 요청/.test(err.message);
+        toast(`${old ? 'Apps Script(또는 Vercel)를 새 버전으로 배포해야 시트에 저장할 수 있어요.' : `시트 저장 실패: ${err.message}`}\n오늘 경로에는 새 주소를 써요.`, { ms: 7000 });
+      } finally {
+        busy();
+      }
+    }
+    saveLocal();
+    renderStudents();
+  });
+}
+
 /* ───────── 시작 ───────── */
 function init() {
+  purgeOverrides();
   const d = new Date();
   $('#today').textContent = `${d.getMonth() + 1}월 ${d.getDate()}일 (${'일월화수목금토'[d.getDay()]})`;
   bind();

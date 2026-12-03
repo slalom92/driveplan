@@ -75,6 +75,8 @@ main { max-width: 1100px; margin: 0 auto; }
 .stu .name { font-weight: 700; font-size: 18px; }
 .stu .dest { color: var(--sub); font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .stu .dest.bad { color: var(--danger); }
+.edit { align-self: stretch; border: 0; border-left: 1px solid var(--line); background: none; padding: 0 12px; color: var(--sub); font-size: 14px; font-weight: 700; }
+.badge-today { display: inline-block; margin-right: 4px; padding: 0 6px; border-radius: 6px; background: var(--bus); color: var(--bus-ink); font-size: 12px; font-weight: 800; vertical-align: 1px; }
 .pin { padding: 0 14px; align-self: stretch; display: flex; align-items: center; color: var(--sub); text-decoration: none; font-size: 14px; border-left: 1px solid var(--line); }
 
 /* 하단 버튼 바 */
@@ -137,6 +139,17 @@ legend { font-weight: 700; font-size: 15px; padding: 0 4px; }
 fieldset > * { min-width: 0; }
 .hint { color: var(--sub); font-size: 13px; }
 .dlg-actions { display: flex; gap: 8px; }
+.dlg-col { display: grid; gap: 8px; }
+#formAddr, #dlgConfirm form { padding: 20px; display: grid; gap: 12px; }
+#formAddr h2, #dlgConfirm h2 { margin: 0; font-size: 20px; }
+#formAddr label { display: grid; gap: 6px; font-weight: 700; font-size: 15px; }
+#formAddr input { padding: 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--bg); min-width: 0; }
+#formAddr .hint, .confirm-text .hint { margin: 0; }
+.warn-text { color: var(--danger) !important; }
+.confirm-text { display: grid; grid-template-columns: auto 1fr; gap: 6px 10px; padding: 12px; border-radius: 12px; background: var(--bg); font-size: 15px; }
+.confirm-text b { grid-column: 1 / -1; font-size: 17px; }
+.confirm-text .new { font-weight: 700; }
+.confirm-text a { grid-column: 1 / -1; color: inherit; font-weight: 700; }
 .dlg-actions .primary { flex: 1; }
 
 /* 진행 표시 · 알림 */
@@ -163,3 +176,4 @@ fieldset > * { min-width: 0; }
   .panel, .panel[hidden] { display: flex !important; min-height: calc(100dvh - 64px); border-left: 1px solid var(--line); border-right: 1px solid var(--line); background: color-mix(in srgb, var(--card) 40%, var(--bg)); }
   .top { padding-left: max(16px, calc((100vw - 1100px) / 2 + 16px)); padding-right: max(16px, calc((100vw - 1100px) / 2 + 16px)); }
 }
+#addrOrig { white-space: pre-line; }

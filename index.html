@@ -88,8 +88,36 @@
       </fieldset>
       <div class="dlg-actions">
         <button type="button" id="btnTest" class="ghost">연결 테스트</button>
-        <button value="cancel" formnovalidate class="ghost">닫기</button>
+        <button type="button" class="ghost" data-close>닫기</button>
         <button value="ok" class="primary">저장</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dlgAddr">
+    <form method="dialog" id="formAddr">
+      <h2 id="addrTitle">목적지</h2>
+      <p id="addrOrig" class="hint"></p>
+      <label>새 주소
+        <input name="addr" autocomplete="off" enterkeyhint="search" placeholder="도로명주소 (예: 수원시 영통구 광교중앙로 140)">
+      </label>
+      <p id="addrResult" class="hint warn-text" hidden></p>
+      <div class="dlg-actions">
+        <button type="button" id="btnAddrReset" class="ghost" hidden>시트 주소로</button>
+        <button type="button" class="ghost" data-close>닫기</button>
+        <button type="submit" id="btnAddrApply" class="primary">주소 확인</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dlgConfirm">
+    <form method="dialog">
+      <h2>스프레드시트에도 저장할까요?</h2>
+      <div id="confirmText" class="confirm-text"></div>
+      <div class="dlg-col">
+        <button value="sheet" class="primary">네, 시트 목적지도 바꿀게요</button>
+        <button value="today" class="ghost">아니요, 오늘 경로에만 쓸게요</button>
+        <button value="cancel" class="ghost" autofocus>취소</button>
       </div>
     </form>
   </dialog>
