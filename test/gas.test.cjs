@@ -1,18 +1,24 @@
 const fs = require('fs'), vm = require('vm'), assert = require('assert');
-function makeSheet(data) {
-  const sh = { data, name: 'S1',
+function makeSheet(data, name) {
+  const sh = { data, name, getName: () => sh.name,
+    insertColumnAfter: (c) => sh.data.forEach((r) => r.splice(c, 0, '')),
     getLastRow: () => sh.data.length, getLastColumn: () => Math.max(...sh.data.map(r => r.length)),
     getRange: (r, c, nr = 1, nc = 1) => ({
       getValues: () => Array.from({ length: nr }, (_, i) => Array.from({ length: nc }, (_, j) => (sh.data[r - 1 + i] || [])[c - 1 + j] ?? '')),
+      getValue: () => (sh.data[r - 1] || [])[c - 1] ?? '',
       setValue: (v) => { (sh.data[r - 1] ||= [])[c - 1] = v; },
       setValues: (vs) => vs.forEach((row, i) => row.forEach((v, j) => { (sh.data[r - 1 + i] ||= [])[c - 1 + j] = v; })),
     }),
     appendRow: (row) => sh.data.push(row), getParent: () => ss };
   return sh;
 }
-const main = makeSheet([['학원생 이름', '목적지', '비고'], ['김민수', '서울 중구 세종대로 110 101동', ''], ['김민지', '서울 중구 세종대로 110 101동', ''], ['', '', ''], ['이지아', '없는주소', '']]);
-const sheets = { S1: main };
-const ss = { getSheets: () => [main], getSheetByName: (n) => sheets[n] || null, insertSheet: (n) => (sheets[n] = makeSheet([])) };
+const main = makeSheet([['학원생 이름', '목적지', '비고'], ['김민수', '서울 중구 세종대로 110 101동', ''], ['김민지', '서울 중구 세종대로 110 101동', ''], ['', '', ''], ['이지아', '없는주소', '']], '금곡점');
+const suwon = makeSheet([['학원생 이름', '목적지'], ['박수원', '서울 중구 세종대로 110']], '수원점');
+const memo = makeSheet([['메모']], '메모');
+const order = [main, suwon, memo];
+const ss = { getSheets: () => order, getSheetByName: (n) => order.find((x) => x.name === n) || null,
+  insertSheet: (n) => { const x = makeSheet([], n); order.push(x); return x; } };
+const sheets = new Proxy({}, { get: (_, n) => ss.getSheetByName(n) });
 const props = { API_TOKEN: 'tok', KAKAO_REST_KEY: 'k' };
 let fetches = [];
 const ctx = {
@@ -50,3 +56,15 @@ main.data[1][4] = 37.1; main.data[1][5] = 127.1; main.data[1][6] = ''; r = post(
 r = post({ action: 'matrix', token: 'tok', points: [{ lat: 1, lng: 2 }, { lat: 3, lng: 4 }, { lat: 5, lng: 6 }] });
 console.log('matrix', r.mode, JSON.stringify(r.durations));
 console.log('GAS 테스트 통과');
+
+// 지점 탭
+r = post({ action: 'list', token: 'tok', sheet: '수원점' });
+assert.ok(r.ok, r.error); assert.equal(r.sheet, '수원점'); assert.deepEqual(r.sheets, ['금곡점', '수원점']);
+assert.equal(r.students[0].name, '박수원');
+r = post({ action: 'list', token: 'tok' }); assert.equal(r.sheet, '금곡점');
+r = post({ action: 'list', token: 'tok', sheet: '운행기록' }); assert.equal(r.ok, false);
+r = post({ action: 'list', token: 'tok', sheet: '없는점' }); assert.equal(r.ok, false); console.log('없는 탭:', r.error);
+r = post({ action: 'save', token: 'tok', sheet: '수원점', checked: [{ row: 2, name: '박수원' }] });
+assert.ok(r.ok, r.error); assert.equal(suwon.data[1][2], 'O');
+console.log('운행기록:', JSON.stringify(sheets['운행기록'].data.map((x) => x.slice(1))));
+console.log('지점 테스트 통과');

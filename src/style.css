@@ -39,6 +39,13 @@ button { cursor: pointer; }
 }
 .top h1 { font-size: 20px; margin: 0; letter-spacing: -0.02em; }
 .today { font-weight: 600; opacity: .75; margin-right: auto; }
+.branch {
+  margin-left: 2px; padding: 6px 30px 6px 12px; border: 0; border-radius: 99px;
+  background: var(--bus-ink) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8'%3E%3Cpath d='M1 1l5 5 5-5' stroke='%23ffc400' stroke-width='2' fill='none'/%3E%3C/svg%3E") no-repeat right 11px center;
+  color: var(--bus); font-weight: 800; font-size: 16px; appearance: none; -webkit-appearance: none; max-width: 42vw;
+}
+.branch:not([hidden]) + .today { margin-left: 4px; }
+@media (max-width: 420px) { .today { display: none; } .branch { margin-right: auto; } }
 .icon { border: 0; background: rgba(0,0,0,.08); border-radius: 10px; width: 40px; height: 40px; font-size: 20px; color: var(--bus-ink); }
 
 .tabs { display: flex; background: var(--card); border-bottom: 1px solid var(--line); position: sticky; top: calc(env(safe-area-inset-top) + 60px); z-index: 4; }

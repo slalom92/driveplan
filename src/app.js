@@ -8,7 +8,7 @@ const store = {
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* 저장 불가 환경 */ } },
 };
 
-const DEFAULTS = { app: 'naver', via: 5, academy: null, returnToAcademy: false };
+const DEFAULTS = { app: 'naver', via: 5, academy: null, returnToAcademy: false, sheet: '' };
 // 예전 버전에서 기기에 저장했던 URL·토큰은 지움 (이제 서버 환경변수에서만 사용)
 const { apiUrl: _u, token: _t, ...savedSettings } = store.get('hawon.settings', {});
 const S = {
@@ -17,6 +17,7 @@ const S = {
   checked: new Set(store.get('hawon.checked', [])),
   dirty: store.get('hawon.dirty', false),
   trip: store.get('hawon.trip', null),
+  sheets: store.get('hawon.sheets', []),
   search: '',
 };
 const saveLocal = () => {
@@ -25,13 +26,14 @@ const saveLocal = () => {
   store.set('hawon.checked', [...S.checked]);
   store.set('hawon.dirty', S.dirty);
   store.set('hawon.trip', S.trip);
+  store.set('hawon.sheets', S.sheets);
 };
 
 /* ───────── 도우미 ───────── */
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const keyOf = (s) => `${s.row}|${s.name}`;
-const selKey = () => [...S.checked].sort().join(',');
+const selKey = () => `${S.settings.sheet}:${[...S.checked].sort().join(',')}`;
 
 let toastTimer;
 function toast(msg, { html = false, ms = 3500 } = {}) {
@@ -121,10 +123,14 @@ const legSize = () => (S.settings.app === 'naver' ? Number(S.settings.via) + 1 :
 async function loadStudents({ quiet = false } = {}) {
   if (!quiet) busy('학생 목록 불러오는 중…');
   try {
-    const data = await api('list');
+    const data = await api('list', { sheet: S.settings.sheet });
+    const switched = data.sheet !== S.settings.sheet;
+    S.settings.sheet = data.sheet;
+    S.sheets = data.sheets || [];
     S.students = data.students;
+    renderBranches();
     const exists = new Set(S.students.map(keyOf));
-    if (S.dirty) {
+    if (S.dirty && !switched) {
       S.checked = new Set([...S.checked].filter((k) => exists.has(k)));
     } else {
       S.checked = new Set(S.students.filter((s) => s.boarded).map(keyOf));
@@ -132,10 +138,37 @@ async function loadStudents({ quiet = false } = {}) {
     saveLocal();
     renderStudents();
   } catch (e) {
+    // 저장해 둔 지점 탭이 시트에서 없어졌으면 기본 탭으로 다시 시도
+    if (S.settings.sheet && e.message.includes('탭을 찾지 못했')) {
+      S.settings.sheet = '';
+      saveLocal();
+      busy();
+      return loadStudents({ quiet });
+    }
     showListMsg(e.message, true);
   } finally {
     busy();
   }
+}
+
+function renderBranches() {
+  const sel = $('#branch');
+  sel.hidden = !S.sheets.length;
+  sel.innerHTML = S.sheets.map((n) => `<option${n === S.settings.sheet ? ' selected' : ''}>${esc(n)}</option>`).join('');
+}
+
+function changeBranch(name) {
+  if (name === S.settings.sheet) return;
+  if (S.dirty && !confirm('저장하지 않은 체크가 있어요. 지점을 바꿀까요?')) { renderBranches(); return; }
+  S.settings.sheet = name;
+  S.students = [];
+  S.checked.clear();
+  S.dirty = false;
+  S.search = '';
+  $('#search').value = '';
+  saveLocal();
+  renderStudents();
+  loadStudents();
 }
 
 function showListMsg(text, warn = false) {
@@ -149,7 +182,8 @@ function renderStudents() {
   const q = S.search.trim();
   const list = S.students.filter((s) => !q || s.name.includes(q));
   const bad = S.students.filter((s) => s.lat == null);
-  if (!S.students.length) showListMsg('시트에 학생이 없어요. "학원생 이름"과 "목적지" 열을 확인하세요.');
+  if (!S.students.length && !S.sheets.length) showListMsg('학생 목록을 불러오는 중이에요…');
+  else if (!S.students.length) showListMsg('시트에 학생이 없어요. "학원생 이름"과 "목적지" 열을 확인하세요.');
   else if (bad.length) showListMsg(`주소를 찾지 못한 학생: ${bad.map((s) => s.name).join(', ')}\n시트의 목적지를 도로명주소로 고치거나 위도·경도를 직접 넣어 주세요.`, true);
   else showListMsg('');
 
@@ -178,7 +212,7 @@ function updateCounts() {
 
 async function saveBoarding() {
   const checked = S.students.filter((s) => S.checked.has(keyOf(s))).map((s) => ({ row: s.row, name: s.name }));
-  await api('save', { checked });
+  await api('save', { checked, sheet: S.settings.sheet });
   S.dirty = false;
   S.students.forEach((s) => { s.boarded = S.checked.has(keyOf(s)); });
   saveLocal();
@@ -240,6 +274,7 @@ async function makeRoute({ remainingOnly = false } = {}) {
 
   S.trip = {
     createdAt: Date.now(),
+    sheet: remainingOnly && S.trip ? S.trip.sheet : S.settings.sheet,
     selKey: remainingOnly && S.trip ? S.trip.selKey : selKey(),
     mode,
     totalSec,
@@ -267,6 +302,7 @@ function renderRoute() {
   const kidCount = kids.reduce((n, s) => n + s.names.length, 0);
   const mins = Math.round(t.totalSec / 60);
   $('#routeSummary').innerHTML = `
+    ${t.sheet ? `<span class="tag">${esc(t.sheet)}</span>` : ''}
     <span><b>${kids.length}</b>곳 · ${kidCount}명</span>
     <span>주행 약 <b>${mins}</b>분</span>
     <span class="tag ${t.mode === 'road' ? 'road' : ''}">${t.mode === 'road' ? '실제 도로 기준' : '직선거리 추정'}</span>`;
@@ -335,6 +371,7 @@ function switchTab(name) {
 
 function bind() {
   document.querySelectorAll('.tabs button').forEach((b) => b.addEventListener('click', () => switchTab(b.dataset.tab)));
+  $('#branch').addEventListener('change', (e) => changeBranch(e.target.value));
 
   $('#studentList').addEventListener('change', (e) => {
     const k = e.target.dataset.key;
@@ -439,6 +476,7 @@ function init() {
   const d = new Date();
   $('#today').textContent = `${d.getMonth() + 1}월 ${d.getDate()}일 (${'일월화수목금토'[d.getDay()]})`;
   bind();
+  renderBranches();
   renderStudents();
   renderRoute();
   if (S.trip && remaining().length) switchTab('route');

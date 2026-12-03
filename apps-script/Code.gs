@@ -11,7 +11,7 @@
  */
 
 const CONFIG = {
-  SHEET_NAME: '',            // 비우면 첫 번째 시트 사용
+  SHEET_NAME: '',            // 지점을 지정하지 않았을 때 쓸 탭 (비우면 학생 목록이 있는 첫 번째 탭)
   COL_NAME: '학원생 이름',
   COL_DEST: '목적지',
   COL_BOARD: '승차여부',
@@ -44,8 +44,8 @@ function doPost(e) {
     checkToken_(body.token);
     let result;
     switch (body.action) {
-      case 'list':    result = listStudents_(); break;
-      case 'save':    result = saveBoarding_(body.checked); break;
+      case 'list':    result = listStudents_(body.sheet); break;
+      case 'save':    result = saveBoarding_(body.checked, body.sheet); break;
       case 'geocode': result = { point: geocode_(String(body.q || '')) }; break;
       case 'matrix':  result = roadMatrix_(body.points); break;
       default: throw new Error('알 수 없는 요청입니다: ' + body.action);
@@ -64,7 +64,7 @@ function setup() {
     token = Utilities.getUuid().replace(/-/g, '');
     props.setProperty('API_TOKEN', token);
   }
-  ensureCols_(getSheet_());
+  branchSheets_(getSpreadsheet_()).forEach(ensureCols_);
   UrlFetchApp.fetch('https://www.google.com', { muteHttpExceptions: true }); // 외부 요청 권한 승인용
   Logger.log('API_TOKEN: ' + token);
   Logger.log('KAKAO_REST_KEY 설정됨: ' + (props.getProperty('KAKAO_REST_KEY') ? '예' : '아니오 (구글 지오코더 + 직선거리로 동작)'));
@@ -78,13 +78,39 @@ function testGeocode() {
 
 /* ───────────────────────── 시트 ───────────────────────── */
 
-function getSheet_() {
+function getSpreadsheet_() {
   const id = PropertiesService.getScriptProperties().getProperty('SPREADSHEET_ID');
   const ss = id ? SpreadsheetApp.openById(id) : SpreadsheetApp.getActiveSpreadsheet();
   if (!ss) throw new Error('스프레드시트를 찾지 못했습니다. 시트에서 [확장 프로그램 > Apps Script]로 만들거나 SPREADSHEET_ID를 설정하세요.');
-  const sh = CONFIG.SHEET_NAME ? ss.getSheetByName(CONFIG.SHEET_NAME) : ss.getSheets()[0];
-  if (!sh) throw new Error('시트 "' + CONFIG.SHEET_NAME + '"을(를) 찾지 못했습니다.');
-  return sh;
+  return ss;
+}
+
+/** 1행에 "학원생 이름"과 "목적지"가 있는 탭 = 지점 탭 (운행기록 탭 제외) */
+function branchSheets_(ss) {
+  return ss.getSheets().filter(function (sh) {
+    if (sh.getName() === CONFIG.LOG_SHEET) return false;
+    const lc = sh.getLastColumn();
+    if (lc < 1) return false;
+    const h = sh.getRange(1, 1, 1, lc).getValues()[0].map(function (v) { return String(v).trim(); });
+    return h.indexOf(CONFIG.COL_NAME) >= 0 && h.indexOf(CONFIG.COL_DEST) >= 0;
+  });
+}
+
+/** name: 지점 탭 이름. 비우면 기본 탭 */
+function getSheet_(name) {
+  const ss = getSpreadsheet_();
+  name = String(name || '').trim();
+  if (name) {
+    const sh = ss.getSheetByName(name);
+    if (!sh || name === CONFIG.LOG_SHEET) throw new Error('"' + name + '" 탭을 찾지 못했습니다. 탭 이름을 확인하세요.');
+    return sh;
+  }
+  if (CONFIG.SHEET_NAME) {
+    const sh = ss.getSheetByName(CONFIG.SHEET_NAME);
+    if (sh) return sh;
+  }
+  const list = branchSheets_(ss);
+  return list.length ? list[0] : ss.getSheets()[0];
 }
 
 /** 헤더 위치를 찾고, 없는 보조 열(승차여부/위도/경도/좌표주소)은 맨 오른쪽에 만듭니다. */
@@ -119,8 +145,8 @@ function isBoarded_(v) {
   return ['O', 'Y', 'YES', 'TRUE', '1', '○', 'V', '승차'].indexOf(s) >= 0;
 }
 
-function listStudents_() {
-  const sh = getSheet_();
+function listStudents_(sheetName) {
+  const sh = getSheet_(sheetName);
   const cols = ensureCols_(sh);
   const rows = readRows_(sh, cols);
   const lat = [], lng = [], geo = [];
@@ -165,16 +191,21 @@ function listStudents_() {
   if (geocoded >= CONFIG.MAX_GEOCODE_PER_REQUEST) {
     warn_('주소 변환이 많아 일부만 처리했습니다. 새로고침하면 이어서 처리합니다.');
   }
-  return { students: students, updatedAt: new Date().toISOString() };
+  return {
+    sheet: sh.getName(),
+    sheets: branchSheets_(sh.getParent()).map(function (x) { return x.getName(); }),
+    students: students,
+    updatedAt: new Date().toISOString(),
+  };
 }
 
 /** checked: [{row, name}] — 체크된 학생만 보내면 나머지는 자동으로 X */
-function saveBoarding_(checked) {
+function saveBoarding_(checked, sheetName) {
   if (!Array.isArray(checked)) throw new Error('저장할 목록이 없습니다.');
   const lock = LockService.getScriptLock();
   lock.waitLock(10000);
   try {
-    const sh = getSheet_();
+    const sh = getSheet_(sheetName);
     const cols = ensureCols_(sh);
     const rows = readRows_(sh, cols);
 
@@ -201,11 +232,14 @@ function saveBoarding_(checked) {
     let log = ss.getSheetByName(CONFIG.LOG_SHEET);
     if (!log) {
       log = ss.insertSheet(CONFIG.LOG_SHEET);
-      log.appendRow(['저장 일시', '승차 학생', '인원']);
+      log.appendRow(['저장 일시', '지점', '승차 학생', '인원']);
+    } else if (String(log.getRange(1, 2).getValue()).trim() !== '지점') {
+      log.insertColumnAfter(1);                       // 예전 형식(지점 열 없음)이면 B열에 추가
+      log.getRange(1, 2).setValue('지점');
     }
-    log.appendRow([new Date(), checked.map(function (c) { return c.name; }).join(', '), checked.length]);
+    log.appendRow([new Date(), sh.getName(), checked.map(function (c) { return c.name; }).join(', '), checked.length]);
 
-    return { saved: checked.length };
+    return { saved: checked.length, sheet: sh.getName() };
   } finally {
     lock.releaseLock();
   }
