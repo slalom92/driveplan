@@ -18,6 +18,7 @@ const S = {
   dirty: store.get('hawon.dirty', false),
   trip: store.get('hawon.trip', null),
   sheets: store.get('hawon.sheets', []),
+  cache: store.get('hawon.cache', {}),   // 지점별 마지막 학생 목록 (지점 전환 시 바로 표시)
   search: '',
 };
 const saveLocal = () => {
@@ -27,6 +28,7 @@ const saveLocal = () => {
   store.set('hawon.dirty', S.dirty);
   store.set('hawon.trip', S.trip);
   store.set('hawon.sheets', S.sheets);
+  store.set('hawon.cache', S.cache);
 };
 
 /* ───────── 도우미 ───────── */
@@ -120,14 +122,23 @@ function launchNav(stops) {
 const legSize = () => (S.settings.app === 'naver' ? Number(S.settings.via) + 1 : 1);
 
 /* ───────── 학생 목록 ───────── */
+let loadSeq = 0;
 async function loadStudents({ quiet = false } = {}) {
+  const seq = ++loadSeq;                       // 지점을 빠르게 바꿀 때 늦게 온 이전 응답은 버림
+  const requested = S.settings.sheet;
   if (!quiet) busy('학생 목록 불러오는 중…');
+  $('#btnReload').classList.add('spin');
   try {
-    const data = await api('list', { sheet: S.settings.sheet });
-    const switched = data.sheet !== S.settings.sheet;
-    S.settings.sheet = data.sheet;
+    const data = await api('list', { sheet: requested });
+    if (seq !== loadSeq) return;
+    // 예전 Apps Script는 sheet/sheets를 돌려주지 않음 → 화면에 안내
+    S.oldScript = !Array.isArray(data.sheets);
+    const switched = (data.sheet || '') !== requested;
+    S.settings.sheet = data.sheet || '';
     S.sheets = data.sheets || [];
     S.students = data.students;
+    if (S.settings.sheet) S.cache[S.settings.sheet] = data.students;
+    for (const k of Object.keys(S.cache)) if (!S.sheets.includes(k)) delete S.cache[k];
     renderBranches();
     const exists = new Set(S.students.map(keyOf));
     if (S.dirty && !switched) {
@@ -138,8 +149,9 @@ async function loadStudents({ quiet = false } = {}) {
     saveLocal();
     renderStudents();
   } catch (e) {
+    if (seq !== loadSeq) return;
     // 저장해 둔 지점 탭이 시트에서 없어졌으면 기본 탭으로 다시 시도
-    if (S.settings.sheet && e.message.includes('탭을 찾지 못했')) {
+    if (requested && e.message.includes('탭을 찾지 못했')) {
       S.settings.sheet = '';
       saveLocal();
       busy();
@@ -147,7 +159,10 @@ async function loadStudents({ quiet = false } = {}) {
     }
     showListMsg(e.message, true);
   } finally {
-    busy();
+    if (seq === loadSeq) {
+      busy();
+      $('#btnReload').classList.remove('spin');
+    }
   }
 }
 
@@ -157,18 +172,21 @@ function renderBranches() {
   sel.innerHTML = S.sheets.map((n) => `<option${n === S.settings.sheet ? ' selected' : ''}>${esc(n)}</option>`).join('');
 }
 
+/** 지점을 바꾸면: 기억해 둔 목록을 바로 보여주고, 시트에서 최신 목록을 자동으로 다시 불러옴 */
 function changeBranch(name) {
   if (name === S.settings.sheet) return;
   if (S.dirty && !confirm('저장하지 않은 체크가 있어요. 지점을 바꿀까요?')) { renderBranches(); return; }
+  const cached = S.cache[name];
   S.settings.sheet = name;
-  S.students = [];
-  S.checked.clear();
+  S.students = cached || [];
+  S.checked = new Set(S.students.filter((s) => s.boarded).map(keyOf));
   S.dirty = false;
   S.search = '';
   $('#search').value = '';
   saveLocal();
   renderStudents();
-  loadStudents();
+  if (!cached) showListMsg(`${name} 학생 목록을 불러오는 중이에요…`);
+  loadStudents({ quiet: true });
 }
 
 function showListMsg(text, warn = false) {
@@ -182,7 +200,8 @@ function renderStudents() {
   const q = S.search.trim();
   const list = S.students.filter((s) => !q || s.name.includes(q));
   const bad = S.students.filter((s) => s.lat == null);
-  if (!S.students.length && !S.sheets.length) showListMsg('학생 목록을 불러오는 중이에요…');
+  if (S.oldScript) showListMsg('Apps Script가 예전 버전이라 지점 목록을 받지 못했어요.\nApps Script 편집기에 최신 Code.gs를 붙여넣고 [배포 › 배포 관리 › ✏️ › 버전: 새 버전 › 배포]를 해 주세요. (새 배포를 만들면 URL이 바뀌어요)', true);
+  else if (!S.students.length && !S.sheets.length) showListMsg('학생 목록을 불러오는 중이에요…');
   else if (!S.students.length) showListMsg('시트에 학생이 없어요. "학원생 이름"과 "목적지" 열을 확인하세요.');
   else if (bad.length) showListMsg(`주소를 찾지 못한 학생: ${bad.map((s) => s.name).join(', ')}\n시트의 목적지를 도로명주소로 고치거나 위도·경도를 직접 넣어 주세요.`, true);
   else showListMsg('');

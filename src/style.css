@@ -143,6 +143,9 @@ fieldset > * { min-width: 0; }
 .busy { position: fixed; inset: 0; z-index: 20; background: rgba(0,0,0,.5); display: grid; place-content: center; justify-items: center; color: #fff; gap: 12px; font-weight: 700; }
 .spinner { width: 44px; height: 44px; border-radius: 50%; border: 5px solid rgba(255,255,255,.3); border-top-color: var(--bus); animation: spin .8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
+#btnReload span { display: inline-block; }
+#btnReload.spin { pointer-events: none; }
+#btnReload.spin span { animation: spin .8s linear infinite; }
 .toast {
   position: fixed; left: 50%; bottom: calc(env(safe-area-inset-bottom) + 96px); z-index: 30;
   transform: translate(-50%, 20px); opacity: 0; pointer-events: none;
