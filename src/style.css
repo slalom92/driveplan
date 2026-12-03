@@ -77,6 +77,9 @@ main { max-width: 1100px; margin: 0 auto; }
 .stu .dest.bad { color: var(--danger); }
 .edit { align-self: stretch; border: 0; border-left: 1px solid var(--line); background: none; padding: 0 12px; color: var(--sub); font-size: 14px; font-weight: 700; }
 .badge-today { display: inline-block; margin-right: 4px; padding: 0 6px; border-radius: 6px; background: var(--bus); color: var(--bus-ink); font-size: 12px; font-weight: 800; vertical-align: 1px; }
+.add-row { list-style: none; }
+.add-btn { width: 100%; min-height: 56px; border: 2px dashed var(--line); border-radius: var(--radius); background: none; color: var(--sub); font-weight: 800; font-size: 16px; }
+.add-btn:hover { border-color: var(--bus); color: var(--ink); }
 .pin { padding: 0 14px; align-self: stretch; display: flex; align-items: center; color: var(--sub); text-decoration: none; font-size: 14px; border-left: 1px solid var(--line); }
 
 /* 하단 버튼 바 */
@@ -140,11 +143,13 @@ fieldset > * { min-width: 0; }
 .hint { color: var(--sub); font-size: 13px; }
 .dlg-actions { display: flex; gap: 8px; }
 .dlg-col { display: grid; gap: 8px; }
-#formAddr, #dlgConfirm form { padding: 20px; display: grid; gap: 12px; }
-#formAddr h2, #dlgConfirm h2 { margin: 0; font-size: 20px; }
-#formAddr label { display: grid; gap: 6px; font-weight: 700; font-size: 15px; }
-#formAddr input { padding: 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--bg); min-width: 0; }
-#formAddr .hint, .confirm-text .hint { margin: 0; }
+#formAddr, #formNew, #dlgConfirm form { padding: 20px; display: grid; gap: 12px; }
+#formAddr h2, #formNew h2, #dlgConfirm h2 { margin: 0; font-size: 20px; }
+#formAddr label, #formNew label { display: grid; gap: 6px; font-weight: 700; font-size: 15px; }
+#formAddr input, #formNew input:not([type=checkbox]) { padding: 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--bg); min-width: 0; }
+#formNew .check { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+#formNew .check input { width: 22px; height: 22px; accent-color: #d9a400; }
+#formNew .hint, #formAddr .hint, .confirm-text .hint { margin: 0; }
 .warn-text { color: var(--danger) !important; }
 .confirm-text { display: grid; grid-template-columns: auto 1fr; gap: 6px 10px; padding: 12px; border-radius: 12px; background: var(--bg); font-size: 15px; }
 .confirm-text b { grid-column: 1 / -1; font-size: 17px; }

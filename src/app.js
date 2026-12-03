@@ -252,7 +252,9 @@ function renderStudents() {
         <span class="name">${esc(s.name)}</span>
         <span class="dest${s.lat == null ? ' bad' : ''}">${s.override ? '<span class="badge-today">오늘만</span>' : ''}${esc(s.dest || '목적지 없음')}${s.lat == null ? ' · 위치 못 찾음' : ''}</span>
       </label><button type="button" class="edit" data-edit="${esc(k)}" aria-label="${esc(s.name)} 주소 바꾸기">주소</button>${map}</li>`;
-  }).join('');
+  }).join('') + (S.sheets.length || S.students.length
+    ? '<li class="add-row"><button type="button" class="add-btn" data-add>＋ 학생 추가</button></li>'
+    : '');
   updateCounts();
 }
 
@@ -438,6 +440,7 @@ function bind() {
   });
   $('#search').addEventListener('input', (e) => { S.search = e.target.value; renderStudents(); });
   bindAddressEditor();
+  bindNewStudent();
   document.querySelectorAll('dialog [data-close]').forEach((b) => b.addEventListener('click', () => b.closest('dialog').close('cancel')));
   $('#btnAll').addEventListener('click', () => {
     S.students.filter((s) => !S.search || s.name.includes(S.search)).forEach((s) => S.checked.add(keyOf(s)));
@@ -619,6 +622,71 @@ function bindAddressEditor() {
     }
     saveLocal();
     renderStudents();
+  });
+}
+
+/* ───────── 새 학생 추가 ───────── */
+function bindNewStudent() {
+  const dlg = $('#dlgNew');
+  const form = $('#formNew');
+  const result = $('#newResult');
+  const btn = $('#btnNewSave');
+  const say = (t) => { result.hidden = !t; result.textContent = t || ''; };
+
+  $('#studentList').addEventListener('click', (e) => {
+    if (!e.target.closest('[data-add]')) return;
+    form.reset();
+    form.boarded.checked = true;
+    $('#newTitle').textContent = S.settings.sheet ? `${S.settings.sheet} 학생 추가` : '학생 추가';
+    say('');
+    dlg.showModal();
+    form.name.focus();
+  });
+
+  // 이름 칸에서 Enter → 주소 칸으로
+  form.name.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); form.dest.focus(); }
+  });
+
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const name = form.name.value.trim();
+    const dest = form.dest.value.trim();
+    if (!name) { say('이름을 입력하세요.'); form.name.focus(); return; }
+    if (!dest) { say('목적지 주소를 입력하세요.'); form.dest.focus(); return; }
+    btn.disabled = true;
+    btn.textContent = '주소 찾는 중…';
+    say('');
+    try {
+      const { point } = await api('geocode', { q: dest });
+      if (!point) { say('주소를 찾지 못했어요. 시·구·도로명·건물번호로 입력해 보세요.'); return; }
+      btn.textContent = '저장 중…';
+      const payload = { sheet: S.settings.sheet, name, dest, lat: point.lat, lng: point.lng, boarded: form.boarded.checked };
+      let res = await api('addStudent', payload);
+      if (res.duplicate) {
+        const ok = confirm(`'${name}' 학생이 이미 있어요.\n(${res.existing.join(' / ')})\n그래도 추가할까요?`);
+        if (!ok) { say('같은 이름이 있어서 추가하지 않았어요.'); return; }
+        res = await api('addStudent', { ...payload, allowDuplicate: true });
+      }
+      const st = res.student;
+      S.students.push(st);
+      if (S.settings.sheet) S.cache[S.settings.sheet] = S.students;
+      if (st.boarded) S.checked.add(keyOf(st));
+      S.search = '';
+      $('#search').value = '';
+      saveLocal();
+      dlg.close();
+      renderStudents();
+      const li = document.querySelector(`[data-key="${CSS.escape(keyOf(st))}"]`);
+      if (li) li.closest('.stu').scrollIntoView({ block: 'center', behavior: 'smooth' });
+      toast(`${esc(st.name)} 학생을 ${esc(S.settings.sheet || '시트')}에 추가했어요. <a href="https://map.kakao.com/link/map/${encodeURIComponent(st.name)},${st.lat},${st.lng}" target="_blank" rel="noopener">위치 확인</a>`, { html: true, ms: 6000 });
+    } catch (err) {
+      const old = /알 수 없는 요청|잘못된 요청/.test(err.message);
+      say(old ? 'Apps Script를 새 버전으로 배포하고 웹앱도 다시 올려야 학생을 추가할 수 있어요.' : err.message);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '시트에 저장';
+    }
   });
 }
 

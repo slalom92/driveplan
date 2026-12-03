@@ -80,3 +80,21 @@ r = post({ action: 'updateDest', token: 'tok', sheet: '수원점', row: 2, name:
 assert.ok(r.ok, r.error); assert.equal(r.student.lat, 37.5665);
 r = post({ action: 'updateDest', token: 'tok', sheet: '수원점', row: 2, name: '박수원', dest: '없는주소' }); assert.equal(r.ok, false); console.log('못 찾음:', r.error);
 console.log('목적지 수정 테스트 통과');
+
+// 새 학생 추가
+const before = suwon.data.length;
+r = post({ action: 'addStudent', token: 'tok', sheet: '수원점', name: '최하은', dest: '경기 수원시 팔달구 효원로 1', lat: 37.26, lng: 127.03, boarded: true });
+assert.ok(r.ok, r.error); assert.equal(r.student.row, before + 1); console.log('추가된 행:', JSON.stringify(suwon.data[r.student.row - 1]));
+assert.equal(suwon.data[r.student.row - 1][0], '최하은'); assert.equal(suwon.data[r.student.row - 1][2], 'O');
+r = post({ action: 'addStudent', token: 'tok', sheet: '수원점', name: '최하은', dest: '다른 주소', lat: 37.2, lng: 127 });
+assert.ok(r.ok); assert.equal(r.duplicate, true); console.log('중복:', JSON.stringify(r.existing));
+r = post({ action: 'addStudent', token: 'tok', sheet: '수원점', name: '최하은', dest: '서울 중구 세종대로 110', allowDuplicate: true });
+assert.ok(r.ok, r.error); assert.equal(r.student.lat, 37.5665); assert.equal(r.student.boarded, false);
+r = post({ action: 'addStudent', token: 'tok', sheet: '수원점', name: '', dest: 'x' }); assert.equal(r.ok, false);
+r = post({ action: 'addStudent', token: 'tok', sheet: '수원점', name: '새학생', dest: '없는주소' }); assert.equal(r.ok, false);
+r = post({ action: 'list', token: 'tok', sheet: '수원점' }); console.log('수원점 학생:', r.students.map((x) => x.name + '(' + x.row + ')').join(', '));
+// 중간에 빈 줄이 있어도 마지막 학생 다음에 기록
+suwon.data.push(['', '', '', '', '', '']); suwon.data.push(['', '', '', '', '', '']);
+r = post({ action: 'addStudent', token: 'tok', sheet: '수원점', name: '빈줄뒤', dest: 'x', lat: 37.3, lng: 127.1 });
+console.log('빈 줄 뒤 추가 행:', r.student.row, '/ 마지막 학생 행 + 1 이어야 함');
+console.log('학생 추가 테스트 통과');

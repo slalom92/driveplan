@@ -47,6 +47,7 @@ function doPost(e) {
       case 'list':    result = listStudents_(body.sheet); break;
       case 'save':    result = saveBoarding_(body.checked, body.sheet); break;
       case 'updateDest': result = updateDest_(body); break;
+      case 'addStudent': result = addStudent_(body); break;
       case 'geocode': result = { point: geocode_(String(body.q || '')) }; break;
       case 'matrix':  result = roadMatrix_(body.points); break;
       default: throw new Error('알 수 없는 요청입니다: ' + body.action);
@@ -277,6 +278,59 @@ function updateDest_(p) {
     sh.getRange(row, cols.lng).setValue(lng);
     sh.getRange(row, cols.geo).setValue(dest);
     return { student: { row: row, name: name, dest: dest, lat: lat, lng: lng, boarded: isBoarded_(r[cols.board - 1]) } };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * 웹앱에서 새 학생 추가 → 지점 탭 맨 아래에 한 줄 추가
+ * p: { sheet, name, dest, lat?, lng?, boarded?, allowDuplicate? }
+ */
+function addStudent_(p) {
+  const name = String(p.name || '').trim();
+  const dest = String(p.dest || '').trim();
+  if (!name) throw new Error('학생 이름을 입력하세요.');
+  if (!dest) throw new Error('목적지 주소를 입력하세요.');
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    const sh = getSheet_(p.sheet);
+    const cols = ensureCols_(sh);
+    const rows = readRows_(sh, cols);
+
+    if (!p.allowDuplicate) {
+      const same = rows.filter(function (r) { return String(r[cols.name - 1]).trim() === name; });
+      if (same.length) {
+        return { duplicate: true, existing: same.map(function (r) { return String(r[cols.dest - 1]).trim(); }) };
+      }
+    }
+
+    let lat = Number(p.lat), lng = Number(p.lng);
+    if (!(lat > 33 && lat < 39.5 && lng > 124 && lng < 132)) {
+      const pt = geocode_(dest);
+      if (!pt) throw new Error('주소를 찾지 못했습니다: ' + dest);
+      lat = pt.lat; lng = pt.lng;
+    }
+
+    const useBool = rows.some(function (r) { return typeof r[cols.board - 1] === 'boolean'; });
+    const yes = !!p.boarded;
+    const line = [];
+    for (let i = 0; i < Math.max(sh.getLastColumn(), cols.geo); i++) line.push('');
+    line[cols.name - 1] = name;
+    line[cols.dest - 1] = dest;
+    line[cols.board - 1] = useBool ? yes : (yes ? CONFIG.BOARD_YES : CONFIG.BOARD_NO);
+    line[cols.lat - 1] = lat;
+    line[cols.lng - 1] = lng;
+    line[cols.geo - 1] = dest;
+
+    // 이름 열 기준으로 마지막 학생 다음 줄에 기록 (중간 빈 줄·서식만 있는 줄은 건너뜀)
+    let last = rows.length;
+    while (last > 0 && !String(rows[last - 1][cols.name - 1]).trim()) last--;
+    const row = last + 2;
+    sh.getRange(row, 1, 1, line.length).setValues([line]);
+
+    return { student: { row: row, name: name, dest: dest, lat: lat, lng: lng, boarded: yes } };
   } finally {
     lock.releaseLock();
   }

@@ -110,6 +110,24 @@
     </form>
   </dialog>
 
+  <dialog id="dlgNew">
+    <form method="dialog" id="formNew">
+      <h2 id="newTitle">학생 추가</h2>
+      <label>이름
+        <input name="name" autocomplete="off" maxlength="30" enterkeyhint="next" placeholder="예: 김민수">
+      </label>
+      <label>목적지 주소
+        <input name="dest" autocomplete="off" enterkeyhint="done" placeholder="도로명주소 (예: 수원시 영통구 광교중앙로 140)">
+      </label>
+      <label class="check"><input type="checkbox" name="boarded" checked> 오늘 타는 학생으로 체크</label>
+      <p id="newResult" class="hint warn-text" hidden></p>
+      <div class="dlg-actions">
+        <button type="button" class="ghost" data-close>닫기</button>
+        <button type="submit" id="btnNewSave" class="primary">시트에 저장</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="dlgConfirm">
     <form method="dialog">
       <h2>스프레드시트에도 저장할까요?</h2>
