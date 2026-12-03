@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#ffc400">
+  <meta name="robots" content="noindex">
+  <title>하원 경로</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon-192.png">
+  <link rel="apple-touch-icon" href="icon-192.png">
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <header class="top">
+    <h1>하원 경로</h1>
+    <span id="today" class="today"></span>
+    <button id="btnSettings" class="icon" aria-label="설정">⚙︎</button>
+  </header>
+
+  <nav class="tabs" role="tablist">
+    <button role="tab" data-tab="pick" class="on">학생 선택 <b id="pickCount">0</b></button>
+    <button role="tab" data-tab="route">경로 <b id="routeCount"></b></button>
+  </nav>
+
+  <main>
+    <section id="tab-pick" class="panel">
+      <div class="toolbar">
+        <input id="search" type="search" placeholder="이름 검색" autocomplete="off">
+        <button id="btnAll" class="chip">전체</button>
+        <button id="btnNone" class="chip">해제</button>
+        <button id="btnReload" class="chip" aria-label="새로고침">↻</button>
+      </div>
+      <p id="listMsg" class="msg" hidden></p>
+      <ul id="studentList" class="students"></ul>
+      <div class="bar">
+        <button id="btnSave" class="ghost">저장만</button>
+        <button id="btnMake" class="primary">저장하고 경로 만들기</button>
+      </div>
+    </section>
+
+    <section id="tab-route" class="panel" hidden>
+      <div id="routeEmpty" class="empty">
+        <p>학생을 선택하고<br><b>저장하고 경로 만들기</b>를 누르세요.</p>
+      </div>
+      <div id="routeBody" hidden>
+        <p id="staleMsg" class="msg warn" hidden>선택한 학생이 바뀌었어요. <button id="btnRemake" class="link">경로 다시 만들기</button></p>
+        <div id="routeSummary" class="summary"></div>
+        <div id="activeLeg" class="active-leg" hidden></div>
+        <ol id="stopList" class="stops"></ol>
+        <div class="route-actions">
+          <button id="btnReopt" class="ghost">남은 곳 다시 최적화 (현재 위치)</button>
+          <button id="btnEnd" class="ghost danger">운행 종료</button>
+        </div>
+        <div class="bar">
+          <button id="btnGo" class="primary big"></button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <dialog id="dlgSettings">
+    <form method="dialog" id="formSettings">
+      <h2>설정</h2>
+      <label>Apps Script 웹 앱 URL
+        <input name="apiUrl" type="url" placeholder="https://script.google.com/macros/s/…/exec" required>
+      </label>
+      <label>토큰 (API_TOKEN)
+        <input name="token" type="password" autocomplete="off" required>
+      </label>
+      <label>내비 앱
+        <select name="app">
+          <option value="naver">네이버지도 (경유지 지원)</option>
+          <option value="tmap">티맵 (한 곳씩)</option>
+          <option value="kakaomap">카카오맵 (한 곳씩)</option>
+        </select>
+      </label>
+      <label data-for="naver">네이버지도 한 번에 넣을 경유지 수
+        <select name="via">
+          <option>5</option><option>4</option><option>3</option><option>2</option><option>1</option><option value="0">0 (한 곳씩)</option>
+        </select>
+      </label>
+      <fieldset>
+        <legend>학원 (선택)</legend>
+        <div class="row">
+          <input name="academyAddr" placeholder="학원 주소">
+          <button type="button" id="btnFindAcademy" class="chip">찾기</button>
+        </div>
+        <small id="academyInfo" class="hint"></small>
+        <label class="check"><input type="checkbox" name="returnToAcademy"> 마지막에 학원으로 복귀하는 경로로 계산</label>
+        <small class="hint">위치 권한이 없을 때는 학원을 출발지로 씁니다.</small>
+      </fieldset>
+      <div class="dlg-actions">
+        <button type="button" id="btnTest" class="ghost">연결 테스트</button>
+        <button value="cancel" formnovalidate class="ghost">닫기</button>
+        <button value="ok" class="primary">저장</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="busy" class="busy" hidden><div class="spinner"></div><p id="busyText"></p></div>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+</body>
+</html>
