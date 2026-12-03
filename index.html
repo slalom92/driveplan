@@ -33,6 +33,13 @@
         <button id="btnNone" class="chip">해제</button>
         <button id="btnReload" class="chip" aria-label="새로고침"><span>↻</span></button>
       </div>
+      <div class="sortbar" role="radiogroup" aria-label="정렬">
+        <span class="sort-label">정렬</span>
+        <button type="button" role="radio" data-sort="sheet">시트순</button>
+        <button type="button" role="radio" data-sort="name">이름순</button>
+        <button type="button" role="radio" data-sort="near">가까운순</button>
+        <span id="sortHint" class="sort-hint"></span>
+      </div>
       <p id="listMsg" class="msg" hidden></p>
       <ul id="studentList" class="students"></ul>
       <div class="bar">
@@ -98,7 +105,7 @@
     <form method="dialog" id="formAddr">
       <h2 id="addrTitle">목적지</h2>
       <p id="addrOrig" class="hint"></p>
-      <label>새 주소
+      <label>목적지 주소 바꾸기
         <input name="addr" autocomplete="off" enterkeyhint="search" placeholder="도로명주소 (예: 수원시 영통구 광교중앙로 140)">
       </label>
       <p id="addrResult" class="hint warn-text" hidden></p>
@@ -106,6 +113,18 @@
         <button type="button" id="btnAddrReset" class="ghost" hidden>시트 주소로</button>
         <button type="button" class="ghost" data-close>닫기</button>
         <button type="submit" id="btnAddrApply" class="primary">주소 확인</button>
+      </div>
+      <button type="button" id="btnStuDelete" class="link danger-link">이 학생 삭제</button>
+    </form>
+  </dialog>
+
+  <dialog id="dlgDelete">
+    <form method="dialog">
+      <h2 id="delTitle">학생을 삭제할까요?</h2>
+      <p id="delText" class="hint"></p>
+      <div class="dlg-col">
+        <button value="delete" class="primary danger-fill">삭제</button>
+        <button value="cancel" class="ghost" autofocus>취소</button>
       </div>
     </form>
   </dialog>

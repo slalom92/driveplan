@@ -1,5 +1,6 @@
 import {
   buildMatrix, solveOrder, pathCost, groupStops, chunkLegs, navUrl, androidIntent, APPS,
+  haversine,
 } from './route.js';
 
 /* ───────── 저장소 ───────── */
@@ -8,7 +9,7 @@ const store = {
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* 저장 불가 환경 */ } },
 };
 
-const DEFAULTS = { app: 'naver', via: 5, academy: null, returnToAcademy: false, sheet: '' };
+const DEFAULTS = { app: 'naver', via: 5, academy: null, returnToAcademy: false, sheet: '', sort: 'sheet' };
 // 예전 버전에서 기기에 저장했던 URL·토큰은 지움 (이제 서버 환경변수에서만 사용)
 const { apiUrl: _u, token: _t, ...savedSettings } = store.get('hawon.settings', {});
 const S = {
@@ -232,12 +233,13 @@ function showListMsg(text, warn = false) {
 
 function renderStudents() {
   const q = S.search.trim();
-  const list = S.students.filter((s) => !q || s.name.includes(q));
+  const list = sortStudents(S.students.filter((s) => !q || s.name.includes(q)));
+  renderSortBar();
   const bad = S.students.map(eff).filter((s) => s.lat == null);
   if (S.oldScript) showListMsg('Apps Script가 예전 버전이라 지점 목록을 받지 못했어요.\nApps Script 편집기에 최신 Code.gs를 붙여넣고 [배포 › 배포 관리 › ✏️ › 버전: 새 버전 › 배포]를 해 주세요. (새 배포를 만들면 URL이 바뀌어요)', true);
   else if (!S.students.length && !S.sheets.length) showListMsg('학생 목록을 불러오는 중이에요…');
   else if (!S.students.length) showListMsg('시트에 학생이 없어요. "학원생 이름"과 "목적지" 열을 확인하세요.');
-  else if (bad.length) showListMsg(`주소를 찾지 못한 학생: ${bad.map((s) => s.name).join(', ')}\n각 학생의 [주소] 버튼으로 바로 고칠 수 있어요.`, true);
+  else if (bad.length) showListMsg(`주소를 찾지 못한 학생: ${bad.map((s) => s.name).join(', ')}\n각 학생의 [수정] 버튼으로 바로 고칠 수 있어요.`, true);
   else showListMsg('');
 
   $('#studentList').innerHTML = list.map((orig) => {
@@ -249,9 +251,9 @@ function renderStudents() {
       : '';
     return `<li class="stu${on ? ' on' : ''}">
       <label><input type="checkbox" data-key="${esc(k)}"${on ? ' checked' : ''}>
-        <span class="name">${esc(s.name)}</span>
+        <span class="name">${esc(s.name)}${distText(s)}</span>
         <span class="dest${s.lat == null ? ' bad' : ''}">${s.override ? '<span class="badge-today">오늘만</span>' : ''}${esc(s.dest || '목적지 없음')}${s.lat == null ? ' · 위치 못 찾음' : ''}</span>
-      </label><button type="button" class="edit" data-edit="${esc(k)}" aria-label="${esc(s.name)} 주소 바꾸기">주소</button>${map}</li>`;
+      </label><button type="button" class="edit" data-edit="${esc(k)}" aria-label="${esc(s.name)} 수정">수정</button>${map}</li>`;
   }).join('') + (S.sheets.length || S.students.length
     ? '<li class="add-row"><button type="button" class="add-btn" data-add>＋ 학생 추가</button></li>'
     : '');
@@ -447,7 +449,11 @@ function bind() {
     S.dirty = true; saveLocal(); renderStudents();
   });
   $('#btnNone').addEventListener('click', () => { S.checked.clear(); S.dirty = true; saveLocal(); renderStudents(); });
-  $('#btnReload').addEventListener('click', () => loadStudents());
+  $('#btnReload').addEventListener('click', () => {
+    if (S.settings.sort === 'near') refreshHere(true).then(renderStudents);
+    loadStudents();
+  });
+  document.querySelectorAll('.sortbar [data-sort]').forEach((b) => b.addEventListener('click', () => setSort(b.dataset.sort)));
 
   $('#btnSave').addEventListener('click', async () => {
     busy('저장 중…');
@@ -548,7 +554,7 @@ function bindAddressEditor() {
     if (!editing) return;
     found = null;
     const o = overrideOf(editing);
-    $('#addrTitle').textContent = `${editing.name} 목적지`;
+    $('#addrTitle').textContent = editing.name;
     $('#addrOrig').textContent = `시트 주소: ${editing.dest || '(없음)'}${o ? `\n오늘만 주소: ${o.dest}` : ''}`;
     form.addr.value = o ? o.dest : '';
     $('#btnAddrReset').hidden = !o;
@@ -582,6 +588,33 @@ function bindAddressEditor() {
     } finally {
       applyBtn.disabled = false;
       applyBtn.textContent = '주소 확인';
+    }
+  });
+
+  // 학생 삭제: 확인창 → 시트에서 삭제('삭제된 학생' 탭에 보관)
+  const delDlg = $('#dlgDelete');
+  $('#btnStuDelete').addEventListener('click', () => {
+    if (!editing) return;
+    dlg.close();
+    $('#delTitle').textContent = `${editing.name} 학생을 삭제할까요?`;
+    $('#delText').textContent = `${S.settings.sheet || '시트'}에서 이 학생 줄이 지워져요.\n목적지: ${editing.dest || '(없음)'}\n\n지운 내용은 시트의 '삭제된 학생' 탭에 보관돼요.`;
+    delDlg.returnValue = '';
+    delDlg.showModal();
+  });
+  delDlg.addEventListener('close', async () => {
+    if (delDlg.returnValue !== 'delete' || !editing) return;
+    const s = editing;
+    busy('삭제 중…');
+    try {
+      await api('deleteStudent', { sheet: S.settings.sheet, row: s.row, name: s.name });
+      removeStudentLocally(s);
+      toast(`${s.name} 학생을 삭제했어요.`);
+    } catch (err) {
+      const old = /알 수 없는 요청|잘못된 요청/.test(err.message);
+      toast(old ? 'Apps Script를 새 버전으로 배포하고 웹앱도 다시 올려야 삭제할 수 있어요.' : err.message, { ms: 7000 });
+      if (/시트 내용이 바뀌었/.test(err.message)) loadStudents();
+    } finally {
+      busy();
     }
   });
 
@@ -623,6 +656,96 @@ function bindAddressEditor() {
     saveLocal();
     renderStudents();
   });
+}
+
+/**
+ * 시트에서 한 줄이 지워지면 아래 학생들의 행 번호가 하나씩 당겨짐
+ * → 체크 상태와 '오늘만' 주소의 키(행|이름)도 같이 옮겨서 목록을 다시 불러오지 않아도 맞게 유지
+ */
+function removeStudentLocally(s) {
+  const sheet = S.settings.sheet;
+  const gone = s.row;
+  const shift = (k) => {
+    const i = k.indexOf('|');
+    const row = Number(k.slice(0, i));
+    if (row === gone) return null;
+    return row > gone ? `${row - 1}${k.slice(i)}` : k;
+  };
+  S.checked = new Set([...S.checked].map(shift).filter(Boolean));
+  if (S.overrides[sheet]) {
+    const moved = {};
+    for (const [k, v] of Object.entries(S.overrides[sheet])) { const nk = shift(k); if (nk) moved[nk] = v; }
+    S.overrides[sheet] = moved;
+  }
+  S.students = S.students.filter((x) => x !== s).map((x) => (x.row > gone ? { ...x, row: x.row - 1 } : x));
+  if (sheet) S.cache[sheet] = S.students;
+  saveLocal();
+  renderStudents();
+}
+
+/* ───────── 정렬: 시트순 · 이름순 · 가까운순 ───────── */
+let here = null;              // { lat, lng, at, src: 'gps' | 'academy' }
+let hereLoading = null;
+
+/** 가까운순 기준 위치: 현재 위치(2분간 재사용) → 안 되면 학원 */
+function refreshHere(force = false) {
+  if (!force && here && Date.now() - here.at < 120000) return Promise.resolve();
+  if (hereLoading) return hereLoading;
+  hereLoading = getPosition()
+    .then((p) => { here = { lat: p.lat, lng: p.lng, at: Date.now(), src: 'gps' }; })
+    .catch((e) => {
+      const a = S.settings.academy;
+      if (a) {
+        here = { lat: a.lat, lng: a.lng, at: Date.now(), src: 'academy' };
+        toast(`${e.message} 학원 위치 기준으로 정렬해요.`);
+      } else {
+        here = null;
+        toast(`${e.message}\n가까운순으로 보려면 위치 권한을 허용하거나 설정에 학원 주소를 넣어 주세요.`, { ms: 6000 });
+      }
+    })
+    .finally(() => { hereLoading = null; });
+  return hereLoading;
+}
+
+function distanceOf(s) {
+  const e = eff(s);
+  return here && e.lat != null ? haversine(here, e) : Infinity;
+}
+
+function distText(s) {
+  if (S.settings.sort !== 'near' || !here) return '';
+  const d = distanceOf(s);
+  if (!Number.isFinite(d)) return '';
+  return `<span class="dist">${d < 1000 ? `${Math.round(d / 10) * 10}m` : `${(d / 1000).toFixed(1)}km`}</span>`;
+}
+
+function sortStudents(list) {
+  const by = S.settings.sort;
+  const arr = list.slice();
+  if (by === 'name') arr.sort((a, b) => a.name.localeCompare(b.name, 'ko') || a.row - b.row);
+  else if (by === 'near' && here) arr.sort((a, b) => distanceOf(a) - distanceOf(b) || a.row - b.row);
+  else arr.sort((a, b) => a.row - b.row);
+  return arr;
+}
+
+function renderSortBar() {
+  document.querySelectorAll('.sortbar [data-sort]').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.sort === S.settings.sort)));
+  const hint = $('#sortHint');
+  if (S.settings.sort !== 'near') hint.textContent = '';
+  else if (hereLoading) hint.textContent = '위치 확인 중…';
+  else if (!here) hint.textContent = '위치 없음';
+  else hint.textContent = here.src === 'gps' ? '현재 위치 기준 · 직선거리' : '학원 기준 · 직선거리';
+}
+
+function setSort(by) {
+  S.settings.sort = by;
+  saveLocal();
+  renderStudents();
+  if (by === 'near') {
+    const p = refreshHere();
+    renderSortBar();
+    p.then(renderStudents);
+  }
 }
 
 /* ───────── 새 학생 추가 ───────── */
@@ -693,6 +816,7 @@ function bindNewStudent() {
 /* ───────── 시작 ───────── */
 function init() {
   purgeOverrides();
+  if (S.settings.sort === 'near') refreshHere().then(renderStudents);
   const d = new Date();
   $('#today').textContent = `${d.getMonth() + 1}월 ${d.getDate()}일 (${'일월화수목금토'[d.getDay()]})`;
   bind();

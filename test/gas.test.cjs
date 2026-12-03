@@ -2,6 +2,7 @@ const fs = require('fs'), vm = require('vm'), assert = require('assert');
 function makeSheet(data, name) {
   const sh = { data, name, getName: () => sh.name,
     insertColumnAfter: (c) => sh.data.forEach((r) => r.splice(c, 0, '')),
+    deleteRow: (r) => sh.data.splice(r - 1, 1),
     getLastRow: () => sh.data.length, getLastColumn: () => Math.max(...sh.data.map(r => r.length)),
     getRange: (r, c, nr = 1, nc = 1) => ({
       getValues: () => Array.from({ length: nr }, (_, i) => Array.from({ length: nc }, (_, j) => (sh.data[r - 1 + i] || [])[c - 1 + j] ?? '')),
@@ -98,3 +99,17 @@ suwon.data.push(['', '', '', '', '', '']); suwon.data.push(['', '', '', '', '', 
 r = post({ action: 'addStudent', token: 'tok', sheet: '수원점', name: '빈줄뒤', dest: 'x', lat: 37.3, lng: 127.1 });
 console.log('빈 줄 뒤 추가 행:', r.student.row, '/ 마지막 학생 행 + 1 이어야 함');
 console.log('학생 추가 테스트 통과');
+
+// 학생 삭제
+r = post({ action: 'list', token: 'tok', sheet: '수원점' });
+const victim = r.students[1];
+const n0 = suwon.data.length;
+r = post({ action: 'deleteStudent', token: 'tok', sheet: '수원점', row: victim.row, name: victim.name });
+assert.ok(r.ok, r.error); assert.equal(suwon.data.length, n0 - 1);
+console.log('보관 탭:', JSON.stringify(sheets['삭제된 학생'].data.map((x) => x.slice(1, 4))));
+r = post({ action: 'deleteStudent', token: 'tok', sheet: '수원점', row: 2, name: '엉뚱한이름' }); assert.equal(r.ok, false);
+r = post({ action: 'deleteStudent', token: 'tok', sheet: '수원점', row: 99, name: 'x' }); assert.equal(r.ok, false);
+r = post({ action: 'list', token: 'tok', sheet: '수원점' });
+assert.ok(!r.sheets.includes('삭제된 학생'), '보관 탭은 지점 목록에서 빠져야 함');
+r = post({ action: 'list', token: 'tok', sheet: '삭제된 학생' }); assert.equal(r.ok, false);
+console.log('학생 삭제 테스트 통과');

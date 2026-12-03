@@ -21,6 +21,7 @@ const CONFIG = {
   BOARD_YES: 'O',
   BOARD_NO: 'X',
   LOG_SHEET: '운행기록',
+  ARCHIVE_SHEET: '삭제된 학생',  // 웹앱에서 지운 학생을 보관 (실수로 지웠을 때 복구용)
   MAX_GEOCODE_PER_REQUEST: 60,
 };
 
@@ -48,6 +49,7 @@ function doPost(e) {
       case 'save':    result = saveBoarding_(body.checked, body.sheet); break;
       case 'updateDest': result = updateDest_(body); break;
       case 'addStudent': result = addStudent_(body); break;
+      case 'deleteStudent': result = deleteStudent_(body); break;
       case 'geocode': result = { point: geocode_(String(body.q || '')) }; break;
       case 'matrix':  result = roadMatrix_(body.points); break;
       default: throw new Error('알 수 없는 요청입니다: ' + body.action);
@@ -90,7 +92,7 @@ function getSpreadsheet_() {
 /** 1행에 "학원생 이름"과 "목적지"가 있는 탭 = 지점 탭 (운행기록 탭 제외) */
 function branchSheets_(ss) {
   return ss.getSheets().filter(function (sh) {
-    if (sh.getName() === CONFIG.LOG_SHEET) return false;
+    if (sh.getName() === CONFIG.LOG_SHEET || sh.getName() === CONFIG.ARCHIVE_SHEET) return false;
     const lc = sh.getLastColumn();
     if (lc < 1) return false;
     const h = sh.getRange(1, 1, 1, lc).getValues()[0].map(function (v) { return String(v).trim(); });
@@ -104,7 +106,7 @@ function getSheet_(name) {
   name = String(name || '').trim();
   if (name) {
     const sh = ss.getSheetByName(name);
-    if (!sh || name === CONFIG.LOG_SHEET) throw new Error('"' + name + '" 탭을 찾지 못했습니다. 탭 이름을 확인하세요.');
+    if (!sh || name === CONFIG.LOG_SHEET || name === CONFIG.ARCHIVE_SHEET) throw new Error('"' + name + '" 탭을 찾지 못했습니다. 탭 이름을 확인하세요.');
     return sh;
   }
   if (CONFIG.SHEET_NAME) {
@@ -331,6 +333,41 @@ function addStudent_(p) {
     sh.getRange(row, 1, 1, line.length).setValues([line]);
 
     return { student: { row: row, name: name, dest: dest, lat: lat, lng: lng, boarded: yes } };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * 웹앱에서 학생 삭제 → 지점 탭에서 그 줄을 지우고, '삭제된 학생' 탭에 원래 내용을 보관
+ * p: { sheet, row, name }
+ */
+function deleteStudent_(p) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    const sh = getSheet_(p.sheet);
+    const cols = ensureCols_(sh);
+    const row = Number(p.row);
+    if (!(row >= 2) || row > sh.getLastRow()) throw new Error('학생 행을 찾지 못했습니다. 새로고침 후 다시 시도하세요.');
+    const width = Math.max(sh.getLastColumn(), cols.geo);
+    const header = sh.getRange(1, 1, 1, width).getValues()[0];
+    const values = sh.getRange(row, 1, 1, width).getValues()[0];
+    const name = String(values[cols.name - 1]).trim();
+    if (!name || name !== String(p.name || '').trim()) {
+      throw new Error('시트 내용이 바뀌었습니다. 새로고침한 뒤 다시 삭제하세요. (' + p.name + ')');
+    }
+
+    const ss = sh.getParent();
+    let archive = ss.getSheetByName(CONFIG.ARCHIVE_SHEET);
+    if (!archive) {
+      archive = ss.insertSheet(CONFIG.ARCHIVE_SHEET);
+      archive.appendRow(['삭제 일시', '지점'].concat(header));
+    }
+    archive.appendRow([new Date(), sh.getName()].concat(values));
+
+    sh.deleteRow(row);
+    return { deleted: { row: row, name: name } };
   } finally {
     lock.releaseLock();
   }

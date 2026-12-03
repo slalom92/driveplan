@@ -62,6 +62,12 @@ main { max-width: 1100px; margin: 0 auto; }
 .toolbar input { flex: 1; min-width: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); }
 .chip { border: 1px solid var(--line); background: var(--card); border-radius: 12px; padding: 0 12px; min-height: 44px; font-weight: 600; white-space: nowrap; }
 
+.sortbar { display: flex; align-items: center; gap: 6px; padding: 0 16px 10px; flex-wrap: wrap; }
+.sort-label { font-size: 14px; font-weight: 700; color: var(--sub); margin-right: 2px; }
+.sortbar button { border: 1px solid var(--line); background: var(--card); border-radius: 99px; min-height: 36px; padding: 0 12px; font-size: 14px; font-weight: 700; color: var(--sub); }
+.sortbar button[aria-checked="true"] { background: var(--bus-ink); border-color: var(--bus-ink); color: var(--bus); }
+.sort-hint { margin-left: auto; font-size: 13px; color: var(--sub); }
+.stu .name .dist { margin-left: 6px; font-size: 14px; font-weight: 700; color: var(--ok); }
 .msg { margin: 0 16px 10px; padding: 10px 12px; border-radius: 12px; background: var(--card); border: 1px solid var(--line); font-size: 15px; white-space: pre-line; }
 .msg.warn { border-color: var(--warn); color: var(--warn); }
 .link { border: 0; background: none; padding: 0; text-decoration: underline; color: inherit; font-weight: 700; }
@@ -143,13 +149,16 @@ fieldset > * { min-width: 0; }
 .hint { color: var(--sub); font-size: 13px; }
 .dlg-actions { display: flex; gap: 8px; }
 .dlg-col { display: grid; gap: 8px; }
-#formAddr, #formNew, #dlgConfirm form { padding: 20px; display: grid; gap: 12px; }
-#formAddr h2, #formNew h2, #dlgConfirm h2 { margin: 0; font-size: 20px; }
+#formAddr, #formNew, #dlgConfirm form, #dlgDelete form { padding: 20px; display: grid; gap: 12px; }
+#formAddr h2, #formNew h2, #dlgConfirm h2, #dlgDelete h2 { margin: 0; font-size: 20px; }
 #formAddr label, #formNew label { display: grid; gap: 6px; font-weight: 700; font-size: 15px; }
 #formAddr input, #formNew input:not([type=checkbox]) { padding: 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--bg); min-width: 0; }
 #formNew .check { display: flex; align-items: center; gap: 8px; font-weight: 600; }
 #formNew .check input { width: 22px; height: 22px; accent-color: #d9a400; }
 #formNew .hint, #formAddr .hint, .confirm-text .hint { margin: 0; }
+.danger-link { justify-self: center; color: var(--danger); font-size: 15px; padding: 6px 10px; }
+.primary.danger-fill { background: var(--danger); color: #fff; }
+#delText { margin: 0; white-space: pre-line; font-size: 15px; }
 .warn-text { color: var(--danger) !important; }
 .confirm-text { display: grid; grid-template-columns: auto 1fr; gap: 6px 10px; padding: 12px; border-radius: 12px; background: var(--bg); font-size: 15px; }
 .confirm-text b { grid-column: 1 / -1; font-size: 17px; }
