@@ -1,6 +1,6 @@
 {
-  "name": "하원 경로",
-  "short_name": "하원경로",
+  "name": "등·하원 경로",
+  "short_name": "등하원경로",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

@@ -38,6 +38,7 @@ const ctx = {
   Utilities: { getUuid: () => 'u-u-i-d' }, Logger: { log: console.log }, console,
 };
 vm.createContext(ctx); vm.runInContext(fs.readFileSync('apps-script/Code.gs', 'utf8'), ctx);
+const C = (sh, name) => sh.data[0].indexOf(name);   // 헤더 이름 → 0부터 시작하는 열 번호
 const post = (b) => ctx.doPost({ postData: { contents: JSON.stringify(b) } });
 
 assert.equal(post({ action: 'list', token: 'bad' }).ok, false);
@@ -53,7 +54,7 @@ r = post({ action: 'save', token: 'tok', checked: [{ row: 3, name: '김민수' }
 // 주소 변경 → 재계산
 main.data[1][1] = '없는주소2'; r = post({ action: 'list', token: 'tok' }); assert.equal(r.students[0].lat, null);
 // 직접 입력 좌표 유지
-main.data[1][4] = 37.1; main.data[1][5] = 127.1; main.data[1][6] = ''; r = post({ action: 'list', token: 'tok' }); assert.equal(r.students[0].lat, 37.1);
+main.data[1][C(main,'위도')] = 37.1; main.data[1][C(main,'경도')] = 127.1; main.data[1][C(main,'좌표주소')] = ''; r = post({ action: 'list', token: 'tok' }); assert.equal(r.students[0].lat, 37.1);
 r = post({ action: 'matrix', token: 'tok', points: [{ lat: 1, lng: 2 }, { lat: 3, lng: 4 }, { lat: 5, lng: 6 }] });
 console.log('matrix', r.mode, JSON.stringify(r.durations));
 console.log('GAS 테스트 통과');
@@ -74,7 +75,7 @@ console.log('지점 테스트 통과');
 r = post({ action: 'updateDest', token: 'tok', sheet: '수원점', row: 2, name: '박수원', dest: '경기 수원시 영통구 광교중앙로 140', lat: 37.288, lng: 127.051 });
 assert.ok(r.ok, r.error); assert.equal(r.student.dest, '경기 수원시 영통구 광교중앙로 140');
 console.log('수정된 행:', JSON.stringify(suwon.data[1]));
-assert.equal(suwon.data[1][1], '경기 수원시 영통구 광교중앙로 140'); assert.equal(suwon.data[1][3], 37.288);
+assert.equal(suwon.data[1][1], '경기 수원시 영통구 광교중앙로 140'); assert.equal(suwon.data[1][C(suwon,'위도')], 37.288);
 r = post({ action: 'list', token: 'tok', sheet: '수원점' }); assert.equal(r.students[0].lat, 37.288);   // 다시 찾지 않고 유지
 r = post({ action: 'updateDest', token: 'tok', sheet: '수원점', row: 2, name: '다른이름', dest: 'x', lat: 37.2, lng: 127 }); assert.equal(r.ok, false);
 r = post({ action: 'updateDest', token: 'tok', sheet: '수원점', row: 2, name: '박수원', dest: '서울 중구 세종대로 110' }); // 좌표 없음 → 서버에서 찾음
@@ -113,3 +114,37 @@ r = post({ action: 'list', token: 'tok', sheet: '수원점' });
 assert.ok(!r.sheets.includes('삭제된 학생'), '보관 탭은 지점 목록에서 빠져야 함');
 r = post({ action: 'list', token: 'tok', sheet: '삭제된 학생' }); assert.equal(r.ok, false);
 console.log('학생 삭제 테스트 통과');
+
+// ───── 등원/하원 ─────
+const yong = makeSheet([['학원생 이름', '목적지', '승차여부'], ['가나', '서울 중구 세종대로 110', 'O'], ['다라', '서울 중구 세종대로 110', '']], '용인점');
+order.splice(2, 0, yong);
+r = post({ action: 'list', token: 'tok', sheet: '용인점' });
+assert.ok(r.ok, r.error); assert.equal(r.hasUpDest, false);
+assert.equal(r.students[0].boarded, true); assert.equal(r.students[0].boardedUp, false); assert.equal(r.students[0].upDest, '');
+console.log('용인점 헤더(등원지 없음):', JSON.stringify(yong.data[0]));
+assert.ok(!yong.data[0].includes('등원지') && yong.data[0].includes('등원승차'));
+// 등원 체크 저장 → 등원승차 열, 하원(승차여부)은 그대로
+r = post({ action: 'save', token: 'tok', sheet: '용인점', mode: 'up', checked: [{ row: 3, name: '다라' }] });
+assert.ok(r.ok, r.error);
+assert.deepEqual(yong.data.slice(1).map((x) => [x[C(yong, '승차여부')], x[C(yong, '등원승차')]]), [['O', 'X'], ['', 'O']]);
+const log = sheets['운행기록'].data; console.log('운행기록 마지막:', JSON.stringify(log[log.length - 1].slice(1)));
+assert.equal(log[log.length - 1][2], '등원');
+// 등원지 수정 → '등원지'와 등원 좌표 열이 생기고, 목적지는 그대로
+r = post({ action: 'updateDest', token: 'tok', sheet: '용인점', mode: 'up', row: 2, name: '가나', dest: '경기 용인시 수지구 포은대로 499', lat: 37.32, lng: 127.1 });
+assert.ok(r.ok, r.error); assert.equal(r.student.upDest, '경기 용인시 수지구 포은대로 499'); assert.equal(r.student.upLat, 37.32);
+assert.equal(r.student.dest, '서울 중구 세종대로 110');
+console.log('등원지 생긴 헤더:', JSON.stringify(yong.data[0]));
+r = post({ action: 'list', token: 'tok', sheet: '용인점' });
+assert.equal(r.hasUpDest, true); assert.equal(r.students[0].upLat, 37.32); assert.equal(r.students[1].upDest, '');
+// 시트에서 등원지를 직접 입력하면 다음 목록에서 좌표를 찾음
+yong.data[2][C(yong, '등원지')] = '서울 중구 세종대로 110';
+r = post({ action: 'list', token: 'tok', sheet: '용인점' }); assert.equal(r.students[1].upLat, 37.5665);
+// 새 학생 + 등원지, 등원 모드 체크
+r = post({ action: 'addStudent', token: 'tok', sheet: '용인점', mode: 'up', name: '마바', dest: '서울 중구 세종대로 110', lat: 37.5665, lng: 126.978, upDest: '용인 어딘가', upLat: 37.3, upLng: 127.11, boarded: true });
+assert.ok(r.ok, r.error); assert.equal(r.student.boardedUp, true); assert.equal(r.student.boarded, false); assert.equal(r.student.upLat, 37.3);
+// 예전 형식 운행기록(구분 열 없음) → C열에 '구분' 추가
+const oldLog = sheets['운행기록']; oldLog.data = [['저장 일시', '지점', '승차 학생', '인원'], ['d', '금곡점', '가', 1]];
+post({ action: 'save', token: 'tok', sheet: '용인점', checked: [] });
+console.log('예전 기록 변환:', JSON.stringify(oldLog.data.map((x) => x.slice(1))));
+assert.deepEqual(oldLog.data[0].slice(0, 5), ['저장 일시', '지점', '구분', '승차 학생', '인원']);
+console.log('등원/하원 테스트 통과');

@@ -1,7 +1,7 @@
 /**
- * 하원 경로 도우미 — Google Apps Script API
+ * 등·하원 경로 도우미 — Google Apps Script API
  *
- * 스프레드시트(1행 = 헤더)에서 학생 목록을 읽고, 승차여부를 저장하고,
+ * 스프레드시트(1행 = 헤더)에서 학생 목록을 읽고, 등원·하원 승차 체크를 저장하고,
  * 주소를 좌표로 바꾸고(결과는 시트에 캐시), 도로 기준 이동시간 표를 계산합니다.
  *
  * 스크립트 속성(프로젝트 설정 > 스크립트 속성)
@@ -13,11 +13,16 @@
 const CONFIG = {
   SHEET_NAME: '',            // 지점을 지정하지 않았을 때 쓸 탭 (비우면 학생 목록이 있는 첫 번째 탭)
   COL_NAME: '학원생 이름',
-  COL_DEST: '목적지',
-  COL_BOARD: '승차여부',
+  COL_DEST: '목적지',          // 하원 때 내려주는 곳 (집)
+  COL_UP_DEST: '등원지',       // (선택) 등원 때 태우는 곳. 열이 없거나 비어 있으면 목적지를 씀
+  COL_BOARD: ['하원승차', '승차여부'],   // 하원 체크 (예전 이름 '승차여부'도 그대로 사용)
+  COL_UP_BOARD: ['등원승차', '등원여부'], // 등원 체크 (없으면 '등원승차'로 자동 생성)
   COL_LAT: '위도',
   COL_LNG: '경도',
   COL_GEO_ADDR: '좌표주소',   // 위도/경도를 계산할 때 쓴 주소 (목적지가 바뀌면 자동 재계산)
+  COL_UP_LAT: '등원위도',
+  COL_UP_LNG: '등원경도',
+  COL_UP_GEO: '등원좌표주소',
   BOARD_YES: 'O',
   BOARD_NO: 'X',
   LOG_SHEET: '운행기록',
@@ -25,13 +30,16 @@ const CONFIG = {
   MAX_GEOCODE_PER_REQUEST: 60,
 };
 
+const MODE_LABEL = { up: '등원', down: '하원' };
+const modeOf_ = function (m) { return m === 'up' ? 'up' : 'down'; };
+
 const WARNINGS_ = [];
 function warn_(msg) { if (WARNINGS_.indexOf(msg) < 0) WARNINGS_.push(msg); }
 
 /* ───────────────────────── 진입점 ───────────────────────── */
 
 function doGet() {
-  return json_({ ok: true, message: '하원 경로 API가 동작 중입니다.' });
+  return json_({ ok: true, message: '등·하원 경로 API가 동작 중입니다.' });
 }
 
 function doPost(e) {
@@ -46,7 +54,7 @@ function doPost(e) {
     let result;
     switch (body.action) {
       case 'list':    result = listStudents_(body.sheet); break;
-      case 'save':    result = saveBoarding_(body.checked, body.sheet); break;
+      case 'save':    result = saveBoarding_(body.checked, body.sheet, body.mode); break;
       case 'updateDest': result = updateDest_(body); break;
       case 'addStudent': result = addStudent_(body); break;
       case 'deleteStudent': result = deleteStudent_(body); break;
@@ -54,7 +62,7 @@ function doPost(e) {
       case 'matrix':  result = roadMatrix_(body.points); break;
       default: throw new Error('알 수 없는 요청입니다: ' + body.action);
     }
-    return json_(Object.assign({ ok: true, warnings: WARNINGS_ }, result));
+    return json_(Object.assign({ ok: true, warnings: WARNINGS_, apiVersion: 3 }, result));
   } catch (err) {
     return json_({ ok: false, error: String((err && err.message) || err) });
   }
@@ -68,7 +76,7 @@ function setup() {
     token = Utilities.getUuid().replace(/-/g, '');
     props.setProperty('API_TOKEN', token);
   }
-  branchSheets_(getSpreadsheet_()).forEach(ensureCols_);
+  branchSheets_(getSpreadsheet_()).forEach(function (sh) { ensureCols_(sh); });
   UrlFetchApp.fetch('https://www.google.com', { muteHttpExceptions: true }); // 외부 요청 권한 승인용
   Logger.log('API_TOKEN: ' + token);
   Logger.log('KAKAO_REST_KEY 설정됨: ' + (props.getProperty('KAKAO_REST_KEY') ? '예' : '아니오 (구글 지오코더 + 직선거리로 동작)'));
@@ -89,7 +97,7 @@ function getSpreadsheet_() {
   return ss;
 }
 
-/** 1행에 "학원생 이름"과 "목적지"가 있는 탭 = 지점 탭 (운행기록 탭 제외) */
+/** 1행에 "학원생 이름"과 "목적지"가 있는 탭 = 지점 탭 (운행기록·삭제된 학생 탭 제외) */
 function branchSheets_(ss) {
   return ss.getSheets().filter(function (sh) {
     if (sh.getName() === CONFIG.LOG_SHEET || sh.getName() === CONFIG.ARCHIVE_SHEET) return false;
@@ -117,29 +125,51 @@ function getSheet_(name) {
   return list.length ? list[0] : ss.getSheets()[0];
 }
 
-/** 헤더 위치를 찾고, 없는 보조 열(승차여부/위도/경도/좌표주소)은 맨 오른쪽에 만듭니다. */
-function ensureCols_(sh) {
+/**
+ * 헤더 위치를 찾고, 없는 보조 열은 맨 오른쪽에 만듭니다.
+ * - 항상: 하원 체크(승차여부), 등원승차, 위도, 경도, 좌표주소
+ * - '등원지' 열이 있을 때만(또는 createUp): 등원위도, 등원경도, 등원좌표주소
+ */
+function ensureCols_(sh, opts) {
+  opts = opts || {};
   const lastCol = Math.max(sh.getLastColumn(), 1);
   const header = sh.getRange(1, 1, 1, lastCol).getValues()[0].map(function (v) { return String(v).trim(); });
-  const find = function (name) { const i = header.indexOf(name); return i < 0 ? 0 : i + 1; };
+  const find = function (names) {
+    names = [].concat(names);
+    for (let k = 0; k < names.length; k++) { const i = header.indexOf(names[k]); if (i >= 0) return i + 1; }
+    return 0;
+  };
   const cols = { name: find(CONFIG.COL_NAME), dest: find(CONFIG.COL_DEST) };
   if (!cols.name || !cols.dest) {
     throw new Error('1행에 "' + CONFIG.COL_NAME + '"과 "' + CONFIG.COL_DEST + '" 열이 있어야 합니다.');
   }
   let next = header.length + 1;
-  [['board', CONFIG.COL_BOARD], ['lat', CONFIG.COL_LAT], ['lng', CONFIG.COL_LNG], ['geo', CONFIG.COL_GEO_ADDR]]
-    .forEach(function (pair) {
-      let c = find(pair[1]);
-      if (!c) { c = next++; sh.getRange(1, c).setValue(pair[1]); }
-      cols[pair[0]] = c;
-    });
+  // names 중 하나라도 있으면 그 열을 쓰고, 없으면 createAs(기본: 첫 번째 이름)로 새로 만듦
+  const need = function (key, names, createAs) {
+    let c = find(names);
+    if (!c) { c = next++; sh.getRange(1, c).setValue(createAs || [].concat(names)[0]); }
+    cols[key] = c;
+  };
+  need('board', CONFIG.COL_BOARD, '승차여부');   // 새로 만들 때도 예전 이름 유지
+  need('upBoard', CONFIG.COL_UP_BOARD);
+  need('lat', CONFIG.COL_LAT);
+  need('lng', CONFIG.COL_LNG);
+  need('geo', CONFIG.COL_GEO_ADDR);
+  cols.upDest = find(CONFIG.COL_UP_DEST);
+  if (!cols.upDest && opts.createUp) need('upDest', CONFIG.COL_UP_DEST);
+  if (cols.upDest) {
+    need('upLat', CONFIG.COL_UP_LAT);
+    need('upLng', CONFIG.COL_UP_LNG);
+    need('upGeo', CONFIG.COL_UP_GEO);
+  }
+  cols.width = Math.max(next - 1, header.length);
   return cols;
 }
 
 function readRows_(sh, cols) {
   const last = sh.getLastRow();
   if (last < 2) return [];
-  const width = Math.max(sh.getLastColumn(), cols.geo);
+  const width = Math.max(sh.getLastColumn(), cols.width);
   return sh.getRange(2, 1, last - 1, width).getValues();
 }
 
@@ -149,69 +179,86 @@ function isBoarded_(v) {
   return ['O', 'Y', 'YES', 'TRUE', '1', '○', 'V', '승차'].indexOf(s) >= 0;
 }
 
+/** 시트 한 줄 → 웹앱에 보낼 학생 정보 */
+function studentOf_(r, row, cols) {
+  const cell = function (c) { return c ? r[c - 1] : ''; };
+  const upDest = cols.upDest ? String(cell(cols.upDest)).trim() : '';
+  return {
+    row: row,
+    name: String(cell(cols.name)).trim(),
+    dest: String(cell(cols.dest)).trim(),
+    lat: toNum_(cell(cols.lat)),
+    lng: toNum_(cell(cols.lng)),
+    upDest: upDest,
+    upLat: upDest ? toNum_(cell(cols.upLat)) : null,
+    upLng: upDest ? toNum_(cell(cols.upLng)) : null,
+    boarded: isBoarded_(cell(cols.board)),      // 하원 체크 (예전 웹앱 호환용 이름)
+    boardedUp: isBoarded_(cell(cols.upBoard)),  // 등원 체크
+  };
+}
+
+/**
+ * 주소 → 좌표 캐시 갱신 (한 줄의 한 쌍)
+ * 좌표가 있고, 좌표주소가 비어 있거나(직접 입력) 주소와 같으면 그대로 사용
+ */
+function refreshCoords_(r, addrCol, latCol, lngCol, geoCol, budget) {
+  const addr = String(r[addrCol - 1]).trim();
+  const la = toNum_(r[latCol - 1]), ln = toNum_(r[lngCol - 1]);
+  const g = String(r[geoCol - 1]).trim();
+  if (!addr) return false;
+  if (la != null && ln != null && (g === '' || g === addr)) return false;
+  if (budget.left <= 0) { budget.over = true; return false; }
+  budget.left--;
+  const p = geocode_(addr);
+  r[latCol - 1] = p ? p.lat : '';
+  r[lngCol - 1] = p ? p.lng : '';
+  r[geoCol - 1] = p ? addr : '';
+  return true;
+}
+
 function listStudents_(sheetName) {
   const sh = getSheet_(sheetName);
   const cols = ensureCols_(sh);
   const rows = readRows_(sh, cols);
-  const lat = [], lng = [], geo = [];
-  let changed = false, geocoded = 0;
+  const budget = { left: CONFIG.MAX_GEOCODE_PER_REQUEST, over: false };
+  let changed = false, upChanged = false;
   const students = [];
 
   rows.forEach(function (r, i) {
-    let la = toNum_(r[cols.lat - 1]), ln = toNum_(r[cols.lng - 1]);
-    let g = String(r[cols.geo - 1]).trim();
-    const name = String(r[cols.name - 1]).trim();
-    const dest = String(r[cols.dest - 1]).trim();
-
-    // 좌표가 있고, 좌표주소가 비어 있거나(직접 입력) 목적지와 같으면 그대로 사용
-    const cached = la != null && ln != null && (g === '' || g === dest);
-    if (name && dest && !cached && geocoded < CONFIG.MAX_GEOCODE_PER_REQUEST) {
-      geocoded++;
-      const p = geocode_(dest);
-      if (p) { la = p.lat; ln = p.lng; g = dest; }
-      else { la = null; ln = null; g = ''; }
-      changed = true;
-    }
-    lat.push([la == null ? '' : la]);
-    lng.push([ln == null ? '' : ln]);
-    geo.push([g]);
-
-    if (name) {
-      students.push({
-        row: i + 2,
-        name: name,
-        dest: dest,
-        boarded: isBoarded_(r[cols.board - 1]),
-        lat: la, lng: ln,
-      });
-    }
+    if (!String(r[cols.name - 1]).trim()) return;
+    if (refreshCoords_(r, cols.dest, cols.lat, cols.lng, cols.geo, budget)) changed = true;
+    if (cols.upDest && refreshCoords_(r, cols.upDest, cols.upLat, cols.upLng, cols.upGeo, budget)) upChanged = true;
+    students.push(studentOf_(r, i + 2, cols));
   });
 
-  if (changed && rows.length) {
-    sh.getRange(2, cols.lat, rows.length, 1).setValues(lat);
-    sh.getRange(2, cols.lng, rows.length, 1).setValues(lng);
-    sh.getRange(2, cols.geo, rows.length, 1).setValues(geo);
-  }
-  if (geocoded >= CONFIG.MAX_GEOCODE_PER_REQUEST) {
-    warn_('주소 변환이 많아 일부만 처리했습니다. 새로고침하면 이어서 처리합니다.');
-  }
+  const writeCol = function (c) { sh.getRange(2, c, rows.length, 1).setValues(rows.map(function (r) { return [r[c - 1]]; })); };
+  if (changed) [cols.lat, cols.lng, cols.geo].forEach(writeCol);
+  if (upChanged) [cols.upLat, cols.upLng, cols.upGeo].forEach(writeCol);
+  if (budget.over) warn_('주소 변환이 많아 일부만 처리했습니다. 새로고침하면 이어서 처리합니다.');
+
   return {
     sheet: sh.getName(),
     sheets: branchSheets_(sh.getParent()).map(function (x) { return x.getName(); }),
+    hasUpDest: !!cols.upDest,
     students: students,
     updatedAt: new Date().toISOString(),
   };
 }
 
-/** checked: [{row, name}] — 체크된 학생만 보내면 나머지는 자동으로 X */
-function saveBoarding_(checked, sheetName) {
+/**
+ * checked: [{row, name}] — 체크된 학생만 보내면 나머지는 자동으로 X
+ * mode: 'up'(등원) | 'down'(하원, 기본값)
+ */
+function saveBoarding_(checked, sheetName, mode) {
   if (!Array.isArray(checked)) throw new Error('저장할 목록이 없습니다.');
+  mode = modeOf_(mode);
   const lock = LockService.getScriptLock();
   lock.waitLock(10000);
   try {
     const sh = getSheet_(sheetName);
     const cols = ensureCols_(sh);
     const rows = readRows_(sh, cols);
+    const col = mode === 'up' ? cols.upBoard : cols.board;
 
     // 목록을 불러온 뒤 시트의 행이 바뀌었는지 확인 (다른 학생에게 잘못 저장되는 것 방지)
     const on = {};
@@ -223,82 +270,103 @@ function saveBoarding_(checked, sheetName) {
       on[c.row] = true;
     });
 
-    const useBool = rows.some(function (r) { return typeof r[cols.board - 1] === 'boolean'; });
+    const useBool = rows.some(function (r) { return typeof r[col - 1] === 'boolean'; });
     const out = rows.map(function (r, i) {
-      if (!String(r[cols.name - 1]).trim()) return [r[cols.board - 1]];
+      if (!String(r[cols.name - 1]).trim()) return [r[col - 1]];
       const yes = !!on[i + 2];
       return [useBool ? yes : (yes ? CONFIG.BOARD_YES : CONFIG.BOARD_NO)];
     });
-    if (rows.length) sh.getRange(2, cols.board, rows.length, 1).setValues(out);
+    if (rows.length) sh.getRange(2, col, rows.length, 1).setValues(out);
 
-    // 운행기록 시트에 한 줄 남기기
-    const ss = sh.getParent();
-    let log = ss.getSheetByName(CONFIG.LOG_SHEET);
-    if (!log) {
-      log = ss.insertSheet(CONFIG.LOG_SHEET);
-      log.appendRow(['저장 일시', '지점', '승차 학생', '인원']);
-    } else if (String(log.getRange(1, 2).getValue()).trim() !== '지점') {
-      log.insertColumnAfter(1);                       // 예전 형식(지점 열 없음)이면 B열에 추가
-      log.getRange(1, 2).setValue('지점');
-    }
-    log.appendRow([new Date(), sh.getName(), checked.map(function (c) { return c.name; }).join(', '), checked.length]);
-
-    return { saved: checked.length, sheet: sh.getName() };
+    writeLog_(sh, mode, checked);
+    return { saved: checked.length, sheet: sh.getName(), mode: mode };
   } finally {
     lock.releaseLock();
   }
 }
 
+/** 운행기록: 저장 일시 | 지점 | 구분(등원/하원) | 승차 학생 | 인원 — 예전 형식이면 빠진 열을 끼워 넣음 */
+function writeLog_(sh, mode, checked) {
+  const ss = sh.getParent();
+  let log = ss.getSheetByName(CONFIG.LOG_SHEET);
+  if (!log) {
+    log = ss.insertSheet(CONFIG.LOG_SHEET);
+    log.appendRow(['저장 일시', '지점', '구분', '승차 학생', '인원']);
+  } else {
+    if (String(log.getRange(1, 2).getValue()).trim() !== '지점') {
+      log.insertColumnAfter(1);
+      log.getRange(1, 2).setValue('지점');
+    }
+    if (String(log.getRange(1, 3).getValue()).trim() !== '구분') {
+      log.insertColumnAfter(2);
+      log.getRange(1, 3).setValue('구분');
+    }
+  }
+  log.appendRow([new Date(), sh.getName(), MODE_LABEL[mode], checked.map(function (c) { return c.name; }).join(', '), checked.length]);
+}
+
+/** 학생 줄 확인 (목록을 불러온 뒤 시트가 바뀌었으면 멈춤) */
+function rowOf_(sh, cols, p) {
+  const row = Number(p.row);
+  if (!(row >= 2) || row > sh.getLastRow()) throw new Error('학생 행을 찾지 못했습니다. 새로고침 후 다시 시도하세요.');
+  const r = sh.getRange(row, 1, 1, Math.max(sh.getLastColumn(), cols.width)).getValues()[0];
+  const name = String(r[cols.name - 1]).trim();
+  if (!name || name !== String(p.name || '').trim()) {
+    throw new Error('시트 내용이 바뀌었습니다. 새로고침한 뒤 다시 시도하세요. (' + p.name + ')');
+  }
+  return { row: row, r: r };
+}
+
+/** 한국 범위의 좌표면 그대로, 아니면 주소로 다시 찾음 */
+function coordsFor_(addr, lat, lng) {
+  lat = Number(lat); lng = Number(lng);
+  if (lat > 33 && lat < 39.5 && lng > 124 && lng < 132) return { lat: lat, lng: lng };
+  const pt = geocode_(addr);
+  if (!pt) throw new Error('주소를 찾지 못했습니다: ' + addr);
+  return pt;
+}
+
 /**
- * 웹앱에서 직접 입력한 주소로 한 학생의 목적지를 바꿈
- * p: { sheet, row, name, dest, lat?, lng? } — lat/lng가 없거나 이상하면 여기서 다시 찾음
+ * 웹앱에서 직접 입력한 주소로 한 학생의 주소를 바꿈
+ * p: { sheet, row, name, dest, lat?, lng?, mode } — mode 'up'이면 '등원지'(없으면 열을 만듦), 아니면 '목적지'
  */
 function updateDest_(p) {
   const dest = String(p.dest || '').trim();
   if (!dest) throw new Error('주소가 비어 있습니다.');
+  const mode = modeOf_(p.mode);
   const lock = LockService.getScriptLock();
   lock.waitLock(10000);
   try {
     const sh = getSheet_(p.sheet);
-    const cols = ensureCols_(sh);
-    const row = Number(p.row);
-    if (!(row >= 2) || row > sh.getLastRow()) throw new Error('학생 행을 찾지 못했습니다. 새로고침 후 다시 시도하세요.');
-    const r = sh.getRange(row, 1, 1, Math.max(sh.getLastColumn(), cols.geo)).getValues()[0];
-    const name = String(r[cols.name - 1]).trim();
-    if (name !== String(p.name || '').trim()) {
-      throw new Error('시트 내용이 바뀌었습니다. 새로고침한 뒤 다시 저장하세요. (' + p.name + ')');
-    }
-    let lat = Number(p.lat), lng = Number(p.lng);
-    const inKorea = lat > 33 && lat < 39.5 && lng > 124 && lng < 132;
-    if (!inKorea) {
-      const pt = geocode_(dest);
-      if (!pt) throw new Error('주소를 찾지 못했습니다: ' + dest);
-      lat = pt.lat; lng = pt.lng;
-    }
-    sh.getRange(row, cols.dest).setValue(dest);
-    sh.getRange(row, cols.lat).setValue(lat);
-    sh.getRange(row, cols.lng).setValue(lng);
-    sh.getRange(row, cols.geo).setValue(dest);
-    return { student: { row: row, name: name, dest: dest, lat: lat, lng: lng, boarded: isBoarded_(r[cols.board - 1]) } };
+    const cols = ensureCols_(sh, { createUp: mode === 'up' });
+    const at = rowOf_(sh, cols, p);
+    const pt = coordsFor_(dest, p.lat, p.lng);
+    const set = mode === 'up'
+      ? [[cols.upDest, dest], [cols.upLat, pt.lat], [cols.upLng, pt.lng], [cols.upGeo, dest]]
+      : [[cols.dest, dest], [cols.lat, pt.lat], [cols.lng, pt.lng], [cols.geo, dest]];
+    set.forEach(function (x) { sh.getRange(at.row, x[0]).setValue(x[1]); at.r[x[0] - 1] = x[1]; });
+    return { student: studentOf_(at.r, at.row, cols) };
   } finally {
     lock.releaseLock();
   }
 }
 
 /**
- * 웹앱에서 새 학생 추가 → 지점 탭 맨 아래에 한 줄 추가
- * p: { sheet, name, dest, lat?, lng?, boarded?, allowDuplicate? }
+ * 웹앱에서 새 학생 추가 → 지점 탭의 마지막 학생 다음 줄에 기록
+ * p: { sheet, name, dest, lat?, lng?, upDest?, upLat?, upLng?, mode, boarded?, allowDuplicate? }
  */
 function addStudent_(p) {
   const name = String(p.name || '').trim();
   const dest = String(p.dest || '').trim();
+  const upDest = String(p.upDest || '').trim();
   if (!name) throw new Error('학생 이름을 입력하세요.');
-  if (!dest) throw new Error('목적지 주소를 입력하세요.');
+  if (!dest) throw new Error('하원 목적지 주소를 입력하세요.');
+  const mode = modeOf_(p.mode);
   const lock = LockService.getScriptLock();
   lock.waitLock(10000);
   try {
     const sh = getSheet_(p.sheet);
-    const cols = ensureCols_(sh);
+    const cols = ensureCols_(sh, { createUp: !!upDest });
     const rows = readRows_(sh, cols);
 
     if (!p.allowDuplicate) {
@@ -308,23 +376,26 @@ function addStudent_(p) {
       }
     }
 
-    let lat = Number(p.lat), lng = Number(p.lng);
-    if (!(lat > 33 && lat < 39.5 && lng > 124 && lng < 132)) {
-      const pt = geocode_(dest);
-      if (!pt) throw new Error('주소를 찾지 못했습니다: ' + dest);
-      lat = pt.lat; lng = pt.lng;
-    }
-
-    const useBool = rows.some(function (r) { return typeof r[cols.board - 1] === 'boolean'; });
+    const pt = coordsFor_(dest, p.lat, p.lng);
+    const upPt = upDest ? coordsFor_(upDest, p.upLat, p.upLng) : null;
+    const col = mode === 'up' ? cols.upBoard : cols.board;
+    const useBool = rows.some(function (r) { return typeof r[col - 1] === 'boolean'; });
     const yes = !!p.boarded;
+
     const line = [];
-    for (let i = 0; i < Math.max(sh.getLastColumn(), cols.geo); i++) line.push('');
+    for (let i = 0; i < Math.max(sh.getLastColumn(), cols.width); i++) line.push('');
     line[cols.name - 1] = name;
     line[cols.dest - 1] = dest;
-    line[cols.board - 1] = useBool ? yes : (yes ? CONFIG.BOARD_YES : CONFIG.BOARD_NO);
-    line[cols.lat - 1] = lat;
-    line[cols.lng - 1] = lng;
+    line[cols.lat - 1] = pt.lat;
+    line[cols.lng - 1] = pt.lng;
     line[cols.geo - 1] = dest;
+    line[col - 1] = useBool ? yes : (yes ? CONFIG.BOARD_YES : CONFIG.BOARD_NO);
+    if (upPt) {
+      line[cols.upDest - 1] = upDest;
+      line[cols.upLat - 1] = upPt.lat;
+      line[cols.upLng - 1] = upPt.lng;
+      line[cols.upGeo - 1] = upDest;
+    }
 
     // 이름 열 기준으로 마지막 학생 다음 줄에 기록 (중간 빈 줄·서식만 있는 줄은 건너뜀)
     let last = rows.length;
@@ -332,7 +403,7 @@ function addStudent_(p) {
     const row = last + 2;
     sh.getRange(row, 1, 1, line.length).setValues([line]);
 
-    return { student: { row: row, name: name, dest: dest, lat: lat, lng: lng, boarded: yes } };
+    return { student: studentOf_(line, row, cols) };
   } finally {
     lock.releaseLock();
   }
@@ -348,15 +419,9 @@ function deleteStudent_(p) {
   try {
     const sh = getSheet_(p.sheet);
     const cols = ensureCols_(sh);
-    const row = Number(p.row);
-    if (!(row >= 2) || row > sh.getLastRow()) throw new Error('학생 행을 찾지 못했습니다. 새로고침 후 다시 시도하세요.');
-    const width = Math.max(sh.getLastColumn(), cols.geo);
+    const at = rowOf_(sh, cols, p);
+    const width = at.r.length;
     const header = sh.getRange(1, 1, 1, width).getValues()[0];
-    const values = sh.getRange(row, 1, 1, width).getValues()[0];
-    const name = String(values[cols.name - 1]).trim();
-    if (!name || name !== String(p.name || '').trim()) {
-      throw new Error('시트 내용이 바뀌었습니다. 새로고침한 뒤 다시 삭제하세요. (' + p.name + ')');
-    }
 
     const ss = sh.getParent();
     let archive = ss.getSheetByName(CONFIG.ARCHIVE_SHEET);
@@ -364,10 +429,10 @@ function deleteStudent_(p) {
       archive = ss.insertSheet(CONFIG.ARCHIVE_SHEET);
       archive.appendRow(['삭제 일시', '지점'].concat(header));
     }
-    archive.appendRow([new Date(), sh.getName()].concat(values));
+    archive.appendRow([new Date(), sh.getName()].concat(at.r));
 
-    sh.deleteRow(row);
-    return { deleted: { row: row, name: name } };
+    sh.deleteRow(at.row);
+    return { deleted: { row: at.row, name: String(at.r[cols.name - 1]).trim() } };
   } finally {
     lock.releaseLock();
   }

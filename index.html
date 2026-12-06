@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#ffc400">
   <meta name="robots" content="noindex">
-  <title>하원 경로</title>
+  <title>등·하원 경로</title>
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/icon-192.png">
   <link rel="apple-touch-icon" href="/icon-192.png">
@@ -14,7 +14,11 @@
 </head>
 <body>
   <header class="top">
-    <h1>하원 경로</h1>
+    <h1 class="sr-only">등·하원 경로</h1>
+    <div class="mode-switch" role="radiogroup" aria-label="등원 또는 하원">
+      <button type="button" role="radio" data-mode="up">등원</button>
+      <button type="button" role="radio" data-mode="down">하원</button>
+    </div>
     <select id="branch" class="branch" aria-label="지점 선택" hidden></select>
     <span id="today" class="today"></span>
     <button id="btnSettings" class="icon" aria-label="설정">⚙︎</button>
@@ -50,7 +54,7 @@
 
     <section id="tab-route" class="panel" hidden>
       <div id="routeEmpty" class="empty">
-        <p>학생을 선택하고<br><b>저장하고 경로 만들기</b>를 누르세요.</p>
+        <p>학생을 선택하고<br><b>저장하고 <span data-l>하원</span> 경로 만들기</b>를 누르세요.</p>
       </div>
       <div id="routeBody" hidden>
         <p id="staleMsg" class="msg warn" hidden>선택한 학생이 바뀌었어요. <button id="btnRemake" class="link">경로 다시 만들기</button></p>
@@ -90,8 +94,8 @@
           <button type="button" id="btnFindAcademy" class="chip">찾기</button>
         </div>
         <small id="academyInfo" class="hint"></small>
-        <label class="check"><input type="checkbox" name="returnToAcademy"> 마지막에 학원으로 복귀하는 경로로 계산</label>
-        <small class="hint">위치 권한이 없을 때는 학원을 출발지로 씁니다.</small>
+        <label class="check"><input type="checkbox" name="returnToAcademy"> 하원: 마지막에 학원으로 복귀하는 경로로 계산</label>
+        <small class="hint">등원 경로는 학원 주소가 있으면 항상 학원 도착까지 계산해요. 위치 권한이 없을 때는 학원을 출발지로 씁니다.</small>
       </fieldset>
       <div class="dlg-actions">
         <button type="button" id="btnTest" class="ghost">연결 테스트</button>
@@ -105,7 +109,7 @@
     <form method="dialog" id="formAddr">
       <h2 id="addrTitle">목적지</h2>
       <p id="addrOrig" class="hint"></p>
-      <label>목적지 주소 바꾸기
+      <label><span id="addrLabel">목적지 주소 바꾸기</span>
         <input name="addr" autocomplete="off" enterkeyhint="search" placeholder="도로명주소 (예: 수원시 영통구 광교중앙로 140)">
       </label>
       <p id="addrResult" class="hint warn-text" hidden></p>
@@ -135,10 +139,13 @@
       <label>이름
         <input name="name" autocomplete="off" maxlength="30" enterkeyhint="next" placeholder="예: 김민수">
       </label>
-      <label>목적지 주소
-        <input name="dest" autocomplete="off" enterkeyhint="done" placeholder="도로명주소 (예: 수원시 영통구 광교중앙로 140)">
+      <label>하원 목적지 (집)
+        <input name="dest" autocomplete="off" enterkeyhint="next" placeholder="도로명주소 (예: 수원시 영통구 광교중앙로 140)">
       </label>
-      <label class="check"><input type="checkbox" name="boarded" checked> 오늘 타는 학생으로 체크</label>
+      <label><span>등원지 <small class="hint">선택 · 비우면 집에서 태워요</small></span>
+        <input name="upDest" autocomplete="off" enterkeyhint="done" placeholder="예: OO초등학교 정문 주소">
+      </label>
+      <label class="check"><input type="checkbox" name="boarded" checked> <span>오늘 <span data-l>하원</span> 타는 학생으로 체크</span></label>
       <p id="newResult" class="hint warn-text" hidden></p>
       <div class="dlg-actions">
         <button type="button" class="ghost" data-close>닫기</button>
@@ -149,11 +156,11 @@
 
   <dialog id="dlgConfirm">
     <form method="dialog">
-      <h2>스프레드시트에도 저장할까요?</h2>
+      <h2 id="confirmTitle">스프레드시트에도 저장할까요?</h2>
       <div id="confirmText" class="confirm-text"></div>
       <div class="dlg-col">
-        <button value="sheet" class="primary">네, 시트 목적지도 바꿀게요</button>
-        <button value="today" class="ghost">아니요, 오늘 경로에만 쓸게요</button>
+        <button value="sheet" class="primary" id="confirmSheet">네, 시트 목적지도 바꿀게요</button>
+        <button value="today" class="ghost" id="confirmToday">아니요, 오늘 경로에만 쓸게요</button>
         <button value="cancel" class="ghost" autofocus>취소</button>
       </div>
     </form>

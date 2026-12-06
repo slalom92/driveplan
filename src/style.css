@@ -1,3 +1,5 @@
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
 :root {
   --bus: #ffc400;
   --bus-ink: #1d1a12;
@@ -30,6 +32,10 @@ button, input, select { font: inherit; color: inherit; }
 button { cursor: pointer; }
 [hidden] { display: none !important; }
 
+/* 등원 모드: 초록색으로 한눈에 구분 */
+body[data-mode="up"] { --bus: #57d68d; }
+body[data-mode="up"] .stu input, body[data-mode="up"] #formNew .check input { accent-color: #1f9d55; }
+
 /* 헤더 · 탭 */
 .top {
   position: sticky; top: 0; z-index: 5;
@@ -39,9 +45,12 @@ button { cursor: pointer; }
 }
 .top h1 { font-size: 20px; margin: 0; letter-spacing: -0.02em; }
 .today { font-weight: 600; opacity: .75; margin-right: auto; }
+.mode-switch { display: inline-flex; padding: 3px; border-radius: 99px; background: rgba(0,0,0,.12); flex: none; }
+.mode-switch button { border: 0; background: none; border-radius: 99px; padding: 6px 14px; font-size: 17px; font-weight: 900; color: rgba(29,26,18,.55); min-height: 38px; }
+.mode-switch button[aria-checked="true"] { background: var(--bus-ink); color: var(--bus); box-shadow: 0 1px 3px rgba(0,0,0,.25); }
 .branch {
   margin-left: 2px; padding: 6px 30px 6px 12px; border: 0; border-radius: 99px;
-  background: var(--bus-ink) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8'%3E%3Cpath d='M1 1l5 5 5-5' stroke='%23ffc400' stroke-width='2' fill='none'/%3E%3C/svg%3E") no-repeat right 11px center;
+  background: var(--bus-ink) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8'%3E%3Cpath d='M1 1l5 5 5-5' stroke='%23e0e0e0' stroke-width='2' fill='none'/%3E%3C/svg%3E") no-repeat right 11px center;
   color: var(--bus); font-weight: 800; font-size: 16px; appearance: none; -webkit-appearance: none; max-width: 42vw;
 }
 .branch:not([hidden]) + .today { margin-left: 4px; }
@@ -82,6 +91,10 @@ main { max-width: 1100px; margin: 0 auto; }
 .stu .dest { color: var(--sub); font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .stu .dest.bad { color: var(--danger); }
 .edit { align-self: stretch; border: 0; border-left: 1px solid var(--line); background: none; padding: 0 12px; color: var(--sub); font-size: 14px; font-weight: 700; }
+.badge-up { display: inline-block; margin-right: 4px; padding: 0 6px; border-radius: 6px; background: color-mix(in srgb, var(--ok) 18%, var(--card)); color: var(--ok); font-size: 12px; font-weight: 800; vertical-align: 1px; }
+.mode-tag { background: var(--bus) !important; color: var(--bus-ink); font-weight: 800; }
+.confirm-text .full { grid-column: 1 / -1; }
+#formNew label small { font-weight: 400; }
 .badge-today { display: inline-block; margin-right: 4px; padding: 0 6px; border-radius: 6px; background: var(--bus); color: var(--bus-ink); font-size: 12px; font-weight: 800; vertical-align: 1px; }
 .add-row { list-style: none; }
 .add-btn { width: 100%; min-height: 56px; border: 2px dashed var(--line); border-radius: var(--radius); background: none; color: var(--sub); font-weight: 800; font-size: 16px; }

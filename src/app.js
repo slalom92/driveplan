@@ -9,67 +9,104 @@ const store = {
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* 저장 불가 환경 */ } },
 };
 
-const DEFAULTS = { app: 'naver', via: 5, academy: null, returnToAcademy: false, sheet: '', sort: 'sheet' };
+const MODES = ['up', 'down'];
+const LABEL = { up: '등원', down: '하원' };
+const DEFAULTS = { app: 'naver', via: 5, academy: null, returnToAcademy: false, sheet: '', sort: 'sheet', mode: 'down' };
 // 예전 버전에서 기기에 저장했던 URL·토큰은 지움 (이제 서버 환경변수에서만 사용)
 const { apiUrl: _u, token: _t, ...savedSettings } = store.get('hawon.settings', {});
+
+// 예전 버전(하원만 있던 때)의 체크·경로는 '하원'으로 옮김
+const legacyChecked = store.get('hawon.checked', null);
+const legacyTrip = store.get('hawon.trip', null);
+const savedChecks = store.get('hawon.checks', null) || { up: [], down: legacyChecked || [] };
+const savedTrips = store.get('hawon.trips', null) || { up: null, down: legacyTrip };
+
 const S = {
   settings: { ...DEFAULTS, ...savedSettings },
   students: store.get('hawon.students', []),
-  checked: new Set(store.get('hawon.checked', [])),
-  dirty: store.get('hawon.dirty', false),
-  trip: store.get('hawon.trip', null),
+  checks: { up: new Set(savedChecks.up || []), down: new Set(savedChecks.down || []) },
+  dirty: { up: false, down: false, ...(store.get('hawon.dirtyBy', null) || {}) },
+  trips: { up: savedTrips.up || null, down: savedTrips.down || null },
   sheets: store.get('hawon.sheets', []),
-  cache: store.get('hawon.cache', {}),
-  overrides: store.get('hawon.overrides', {}), // { 지점: { 학생키: {dest, lat, lng, date} } } — 오늘만 쓰는 주소   // 지점별 마지막 학생 목록 (지점 전환 시 바로 표시)
+  cache: store.get('hawon.cache', {}),          // 지점별 마지막 학생 목록 (지점 전환 시 바로 표시)
+  overrides: store.get('hawon.overrides', {}),  // { 지점: { up|down: { 학생키: {dest, lat, lng, date} } } } — 오늘만 쓰는 주소
+  hasUpDest: false,
   search: '',
 };
 const saveLocal = () => {
   store.set('hawon.settings', S.settings);
   store.set('hawon.students', S.students);
-  store.set('hawon.checked', [...S.checked]);
-  store.set('hawon.dirty', S.dirty);
-  store.set('hawon.trip', S.trip);
+  store.set('hawon.checks', { up: [...S.checks.up], down: [...S.checks.down] });
+  store.set('hawon.dirtyBy', S.dirty);
+  store.set('hawon.trips', S.trips);
   store.set('hawon.sheets', S.sheets);
   store.set('hawon.cache', S.cache);
   store.set('hawon.overrides', S.overrides);
 };
+
+/* ───────── 모드(등원/하원) ───────── */
+const mode = () => (S.settings.mode === 'up' ? 'up' : 'down');
+const isUp = () => mode() === 'up';
+const L = () => LABEL[mode()];
+const checked = () => S.checks[mode()];
+const trip = () => S.trips[mode()];
+const setTrip = (t) => { S.trips[mode()] = t; };
+/** 시트의 그 모드 체크값 */
+const boardedOf = (s, m = mode()) => (m === 'up' ? !!s.boardedUp : !!s.boarded);
 
 /* ───────── 도우미 ───────── */
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const keyOf = (s) => `${s.row}|${s.name}`;
 
-/* ───────── 오늘만 쓰는 주소 ───────── */
+/* ───────── 주소: 시트 주소 + 오늘만 주소 ───────── */
 const todayStr = () => {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
-const overrideOf = (s) => (S.overrides[S.settings.sheet] || {})[keyOf(s)] || null;
+
+/** 시트에 적힌 그 모드의 주소. 등원인데 등원지가 비어 있으면 목적지(집)를 씀 */
+function sheetAddr(s, m = mode()) {
+  if (m === 'up' && s.upDest) return { dest: s.upDest, lat: s.upLat ?? null, lng: s.upLng ?? null, kind: 'upDest' };
+  return { dest: s.dest, lat: s.lat ?? null, lng: s.lng ?? null, kind: 'dest' };
+}
+const overrideOf = (s, m = mode()) => ((S.overrides[S.settings.sheet] || {})[m] || {})[keyOf(s)] || null;
 /** 경로·화면에 실제로 쓸 학생 정보 (오늘만 주소가 있으면 그걸로) */
-function eff(s) {
-  const o = overrideOf(s);
-  return o ? { ...s, dest: o.dest, lat: o.lat, lng: o.lng, override: true } : s;
+function eff(s, m = mode()) {
+  const o = overrideOf(s, m);
+  const b = sheetAddr(s, m);
+  return o
+    ? { ...s, dest: o.dest, lat: o.lat, lng: o.lng, override: true, kind: b.kind }
+    : { ...s, dest: b.dest, lat: b.lat, lng: b.lng, override: false, kind: b.kind };
 }
-function setOverride(s, f) {
-  (S.overrides[S.settings.sheet] ||= {})[keyOf(s)] = { dest: f.dest, lat: f.lat, lng: f.lng, date: todayStr() };
+function setOverride(s, f, m = mode()) {
+  const bySheet = (S.overrides[S.settings.sheet] ||= {});
+  (bySheet[m] ||= {})[keyOf(s)] = { dest: f.dest, lat: f.lat, lng: f.lng, date: todayStr() };
 }
-function clearOverride(s) {
-  const m = S.overrides[S.settings.sheet];
-  if (m) { delete m[keyOf(s)]; if (!Object.keys(m).length) delete S.overrides[S.settings.sheet]; }
+function clearOverride(s, m = mode()) {
+  const bySheet = S.overrides[S.settings.sheet];
+  if (bySheet && bySheet[m]) delete bySheet[m][keyOf(s)];
 }
-/** 날짜가 지난 '오늘만' 주소는 자동으로 지움 */
+/** 날짜가 지난 '오늘만' 주소는 지움 (예전 형식 {지점:{학생키:…}}은 하원으로 옮김) */
 function purgeOverrides() {
   const t = todayStr();
   for (const sh of Object.keys(S.overrides)) {
-    for (const k of Object.keys(S.overrides[sh])) if (S.overrides[sh][k].date !== t) delete S.overrides[sh][k];
+    const v = S.overrides[sh];
+    if (v && !v.up && !v.down && Object.values(v).some((x) => x && x.dest)) S.overrides[sh] = { down: v };
+    for (const m of MODES) {
+      const mm = S.overrides[sh][m];
+      if (!mm) continue;
+      for (const k of Object.keys(mm)) if (mm[k].date !== t) delete mm[k];
+      if (!Object.keys(mm).length) delete S.overrides[sh][m];
+    }
     if (!Object.keys(S.overrides[sh]).length) delete S.overrides[sh];
   }
 }
 
 const selKey = () => {
-  const ov = S.overrides[S.settings.sheet] || {};
-  const keys = [...S.checked].sort().map((k) => (ov[k] ? `${k}@${ov[k].lat},${ov[k].lng}` : k));
-  return `${S.settings.sheet}:${keys.join(',')}`;
+  const ov = (S.overrides[S.settings.sheet] || {})[mode()] || {};
+  const keys = [...checked()].sort().map((k) => (ov[k] ? `${k}@${ov[k].lat},${ov[k].lng}` : k));
+  return `${mode()}:${S.settings.sheet}:${keys.join(',')}`;
 };
 
 let toastTimer;
@@ -84,6 +121,7 @@ function busy(text) {
   $('#busy').hidden = !text;
   $('#busyText').textContent = text || '';
 }
+const oldApi = (err) => /알 수 없는 요청|잘못된 요청/.test(err.message);
 
 /**
  * 같은 사이트의 서버 함수(/api/sheet)를 호출합니다.
@@ -156,6 +194,28 @@ function launchNav(stops) {
 
 const legSize = () => (S.settings.app === 'naver' ? Number(S.settings.via) + 1 : 1);
 
+/* ───────── 등원 / 하원 전환 ───────── */
+function applyModeUI() {
+  const m = mode();
+  document.body.dataset.mode = m;
+  document.title = `${L()} 경로`;
+  document.querySelector('meta[name="theme-color"]').setAttribute('content', m === 'up' ? '#57d68d' : '#ffc400');
+  document.querySelectorAll('.mode-switch [data-mode]').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.mode === m)));
+  document.querySelectorAll('[data-l]').forEach((el) => { el.textContent = L(); });
+}
+
+function setMode(m) {
+  if (m === mode()) return;
+  S.settings.mode = m;
+  saveLocal();
+  applyModeUI();
+  renderStudents();
+  renderRoute();
+  // 이 모드에 안내 중인 경로가 있으면 경로 탭, 없으면 학생 선택 탭
+  switchTab(trip() && remaining().length ? 'route' : 'pick');
+  toast(`${L()} 모드예요. ${m === 'up' ? '태울 곳을 돌고 학원에 도착하는 경로를 만들어요.' : '학원에서 출발해 아이들 집에 내려주는 경로를 만들어요.'}`);
+}
+
 /* ───────── 학생 목록 ───────── */
 let loadSeq = 0;
 async function loadStudents({ quiet = false } = {}) {
@@ -166,20 +226,24 @@ async function loadStudents({ quiet = false } = {}) {
   try {
     const data = await api('list', { sheet: requested });
     if (seq !== loadSeq) return;
-    // 예전 Apps Script는 sheet/sheets를 돌려주지 않음 → 화면에 안내
-    S.oldScript = !Array.isArray(data.sheets);
+    // 예전 Apps Script는 sheet/sheets(지점), boardedUp(등원)을 돌려주지 않음 → 화면에 안내
+    S.oldScript = !Array.isArray(data.sheets) ? 'branch' : (data.students.length && !('boardedUp' in data.students[0]) ? 'mode' : false);
     const switched = (data.sheet || '') !== requested;
     S.settings.sheet = data.sheet || '';
     S.sheets = data.sheets || [];
+    S.hasUpDest = !!data.hasUpDest;
     S.students = data.students;
     if (S.settings.sheet) S.cache[S.settings.sheet] = data.students;
     for (const k of Object.keys(S.cache)) if (!S.sheets.includes(k)) delete S.cache[k];
     renderBranches();
     const exists = new Set(S.students.map(keyOf));
-    if (S.dirty && !switched) {
-      S.checked = new Set([...S.checked].filter((k) => exists.has(k)));
-    } else {
-      S.checked = new Set(S.students.filter((s) => s.boarded).map(keyOf));
+    for (const m of MODES) {
+      if (S.dirty[m] && !switched) {
+        S.checks[m] = new Set([...S.checks[m]].filter((k) => exists.has(k)));
+      } else {
+        S.checks[m] = new Set(S.students.filter((s) => boardedOf(s, m)).map(keyOf));
+        S.dirty[m] = false;
+      }
     }
     saveLocal();
     renderStudents();
@@ -210,12 +274,11 @@ function renderBranches() {
 /** 지점을 바꾸면: 기억해 둔 목록을 바로 보여주고, 시트에서 최신 목록을 자동으로 다시 불러옴 */
 function changeBranch(name) {
   if (name === S.settings.sheet) return;
-  if (S.dirty && !confirm('저장하지 않은 체크가 있어요. 지점을 바꿀까요?')) { renderBranches(); return; }
+  if ((S.dirty.up || S.dirty.down) && !confirm('저장하지 않은 체크가 있어요. 지점을 바꿀까요?')) { renderBranches(); return; }
   const cached = S.cache[name];
   S.settings.sheet = name;
   S.students = cached || [];
-  S.checked = new Set(S.students.filter((s) => s.boarded).map(keyOf));
-  S.dirty = false;
+  for (const m of MODES) { S.checks[m] = new Set(S.students.filter((s) => boardedOf(s, m)).map(keyOf)); S.dirty[m] = false; }
   S.search = '';
   $('#search').value = '';
   saveLocal();
@@ -231,28 +294,35 @@ function showListMsg(text, warn = false) {
   m.classList.toggle('warn', warn);
 }
 
+const REDEPLOY = 'Apps Script 편집기에 최신 Code.gs를 붙여넣고 [배포 › 배포 관리 › ✏️ › 버전: 새 버전 › 배포]를 해 주세요.';
+
 function renderStudents() {
   const q = S.search.trim();
   const list = sortStudents(S.students.filter((s) => !q || s.name.includes(q)));
   renderSortBar();
-  const bad = S.students.map(eff).filter((s) => s.lat == null);
-  if (S.oldScript) showListMsg('Apps Script가 예전 버전이라 지점 목록을 받지 못했어요.\nApps Script 편집기에 최신 Code.gs를 붙여넣고 [배포 › 배포 관리 › ✏️ › 버전: 새 버전 › 배포]를 해 주세요. (새 배포를 만들면 URL이 바뀌어요)', true);
+  const bad = S.students.map((s) => eff(s)).filter((s) => s.lat == null);
+  if (S.oldScript === 'branch') showListMsg(`Apps Script가 예전 버전이라 지점 목록을 받지 못했어요.\n${REDEPLOY}`, true);
+  else if (S.oldScript === 'mode' && isUp()) showListMsg(`Apps Script가 예전 버전이라 등원 체크를 시트에 저장할 수 없어요.\n${REDEPLOY}`, true);
   else if (!S.students.length && !S.sheets.length) showListMsg('학생 목록을 불러오는 중이에요…');
   else if (!S.students.length) showListMsg('시트에 학생이 없어요. "학원생 이름"과 "목적지" 열을 확인하세요.');
-  else if (bad.length) showListMsg(`주소를 찾지 못한 학생: ${bad.map((s) => s.name).join(', ')}\n각 학생의 [수정] 버튼으로 바로 고칠 수 있어요.`, true);
+  else if (bad.length) showListMsg(`${L()} 주소를 찾지 못한 학생: ${bad.map((s) => s.name).join(', ')}\n각 학생의 [수정] 버튼으로 바로 고칠 수 있어요.`, true);
   else showListMsg('');
 
+  const set = checked();
   $('#studentList').innerHTML = list.map((orig) => {
     const s = eff(orig);
     const k = keyOf(s);
-    const on = S.checked.has(k);
+    const on = set.has(k);
     const map = s.lat != null
       ? `<a class="pin" href="https://map.kakao.com/link/map/${encodeURIComponent(s.name)},${s.lat},${s.lng}" target="_blank" rel="noopener">위치</a>`
       : '';
+    const badge = s.override
+      ? '<span class="badge-today">오늘만</span>'
+      : (isUp() && s.kind === 'upDest' ? '<span class="badge-up">등원지</span>' : '');
     return `<li class="stu${on ? ' on' : ''}">
       <label><input type="checkbox" data-key="${esc(k)}"${on ? ' checked' : ''}>
         <span class="name">${esc(s.name)}${distText(s)}</span>
-        <span class="dest${s.lat == null ? ' bad' : ''}">${s.override ? '<span class="badge-today">오늘만</span>' : ''}${esc(s.dest || '목적지 없음')}${s.lat == null ? ' · 위치 못 찾음' : ''}</span>
+        <span class="dest${s.lat == null ? ' bad' : ''}">${badge}${esc(s.dest || '주소 없음')}${s.lat == null ? ' · 위치 못 찾음' : ''}</span>
       </label><button type="button" class="edit" data-edit="${esc(k)}" aria-label="${esc(s.name)} 수정">수정</button>${map}</li>`;
   }).join('') + (S.sheets.length || S.students.length
     ? '<li class="add-row"><button type="button" class="add-btn" data-add>＋ 학생 추가</button></li>'
@@ -261,39 +331,49 @@ function renderStudents() {
 }
 
 function updateCounts() {
-  const n = S.checked.size;
+  const n = checked().size;
   $('#pickCount').textContent = n;
-  $('#btnMake').textContent = n ? `저장하고 경로 만들기 (${n}명)` : '저장하고 경로 만들기';
+  $('#btnMake').textContent = n ? `저장하고 ${L()} 경로 만들기 (${n}명)` : `저장하고 ${L()} 경로 만들기`;
   $('#btnMake').disabled = !n;
-  if (S.trip) $('#staleMsg').hidden = S.trip.selKey === selKey();
+  if (trip()) $('#staleMsg').hidden = trip().selKey === selKey();
 }
 
 async function saveBoarding() {
-  const checked = S.students.filter((s) => S.checked.has(keyOf(s))).map((s) => ({ row: s.row, name: s.name }));
-  await api('save', { checked, sheet: S.settings.sheet });
-  S.dirty = false;
-  S.students.forEach((s) => { s.boarded = S.checked.has(keyOf(s)); });
+  const m = mode();
+  const set = S.checks[m];
+  const list = S.students.filter((s) => set.has(keyOf(s))).map((s) => ({ row: s.row, name: s.name }));
+  if (S.oldScript === 'mode' && m === 'up') throw new Error(`Apps Script가 예전 버전이라 등원 체크를 저장하지 못했어요.`);
+  await api('save', { checked: list, sheet: S.settings.sheet, mode: m });
+  S.dirty[m] = false;
+  S.students.forEach((s) => { if (m === 'up') s.boardedUp = set.has(keyOf(s)); else s.boarded = set.has(keyOf(s)); });
   saveLocal();
 }
 
 /* ───────── 경로 만들기 ───────── */
+/**
+ * 하원: 현재 위치 → 아이들 집 (설정 시 마지막에 학원 복귀)
+ * 등원: 현재 위치 → 아이들 태울 곳 → 학원 도착 (학원 주소가 있으면 항상 마지막)
+ */
 async function makeRoute({ remainingOnly = false } = {}) {
   const { academy, returnToAcademy } = S.settings;
+  const m = mode();
+  const prev = trip();
   let doneStops = [];
   let stops;
 
-  if (remainingOnly && S.trip) {
-    doneStops = S.trip.stops.filter((s) => s.done && !s.isReturn);
-    stops = S.trip.stops.filter((s) => !s.done && !s.isReturn);
+  if (remainingOnly && prev) {
+    doneStops = prev.stops.filter((s) => s.done && !s.isReturn);
+    stops = prev.stops.filter((s) => !s.done && !s.isReturn);
   } else {
-    busy('승차여부 저장 중…');
+    busy(`${L()} 체크 저장 중…`);
     try { await saveBoarding(); } catch (e) { toast(`시트 저장 실패: ${e.message}\n경로는 계속 만들어요.`, { ms: 6000 }); }
-    const sel = S.students.filter((s) => S.checked.has(keyOf(s))).map(eff);
+    const sel = S.students.filter((s) => checked().has(keyOf(s))).map((s) => eff(s));
     const missing = sel.filter((s) => s.lat == null);
     if (missing.length) toast(`위치를 모르는 ${missing.map((s) => s.name).join(', ')}은(는) 경로에서 빠졌어요.`, { ms: 6000 });
     stops = groupStops(sel.filter((s) => s.lat != null));
   }
   if (!stops.length) { busy(); toast('경로에 넣을 곳이 없어요.'); return; }
+  if (m === 'up' && !academy) toast('등원 경로가 학원에 도착하도록 하려면 ⚙ 설정에서 학원 주소를 넣어 주세요.', { ms: 6000 });
 
   busy('현재 위치 확인 중…');
   let origin;
@@ -305,16 +385,17 @@ async function makeRoute({ remainingOnly = false } = {}) {
     toast(`${e.message} 학원을 출발지로 계산해요.`);
   }
 
-  const end = returnToAcademy && academy ? { lat: academy.lat, lng: academy.lng } : null;
+  const wantEnd = m === 'up' ? !!academy : (returnToAcademy && !!academy);
+  const end = wantEnd ? { lat: academy.lat, lng: academy.lng } : null;
   const points = [origin, ...stops, ...(end ? [end] : [])];
 
   busy('가장 빠른 순서 계산 중…');
   let road = null;
-  let mode = 'straight';
+  let basis = 'straight';
   if (points.length <= 40) {
     try {
       const r = await api('matrix', { points: points.map((p) => ({ lat: p.lat, lng: p.lng })) });
-      if (r.mode === 'road') { road = r.durations; mode = 'road'; }
+      if (r.mode === 'road') { road = r.durations; basis = 'road'; }
     } catch { /* 직선거리로 계산 */ }
   }
   const M = buildMatrix(points, road);
@@ -328,17 +409,23 @@ async function makeRoute({ remainingOnly = false } = {}) {
     id: points[i].id, lat: points[i].lat, lng: points[i].lng, dest: points[i].dest, names: points[i].names,
     no: base + k + 1, done: false,
   }));
-  if (end) ordered.push({ id: '__academy', lat: end.lat, lng: end.lng, dest: academy.addr, names: ['학원 복귀'], no: null, isReturn: true, done: false });
+  if (end) {
+    ordered.push({
+      id: '__academy', lat: end.lat, lng: end.lng, dest: academy.addr,
+      names: [m === 'up' ? '학원 도착' : '학원 복귀'], no: null, isReturn: true, done: false,
+    });
+  }
 
-  S.trip = {
+  setTrip({
+    kind: m,
     createdAt: Date.now(),
-    sheet: remainingOnly && S.trip ? S.trip.sheet : S.settings.sheet,
-    selKey: remainingOnly && S.trip ? S.trip.selKey : selKey(),
-    mode,
+    sheet: remainingOnly && prev ? prev.sheet : S.settings.sheet,
+    selKey: remainingOnly && prev ? prev.selKey : selKey(),
+    mode: basis,
     totalSec,
     stops: [...doneStops, ...ordered],
     active: null,
-  };
+  });
   saveLocal();
   busy();
   renderRoute();
@@ -346,10 +433,11 @@ async function makeRoute({ remainingOnly = false } = {}) {
 }
 
 /* ───────── 경로 화면 ───────── */
-function remaining() { return S.trip ? S.trip.stops.filter((s) => !s.done) : []; }
+function remaining() { const t = trip(); return t ? t.stops.filter((s) => !s.done) : []; }
 
 function renderRoute() {
-  const t = S.trip;
+  const t = trip();
+  const act = isUp() ? '승차' : '하차';
   $('#routeEmpty').hidden = !!t;
   $('#routeBody').hidden = !t;
   $('#routeCount').textContent = t ? remaining().filter((s) => !s.isReturn).length : '';
@@ -360,6 +448,7 @@ function renderRoute() {
   const kidCount = kids.reduce((n, s) => n + s.names.length, 0);
   const mins = Math.round(t.totalSec / 60);
   $('#routeSummary').innerHTML = `
+    <span class="tag mode-tag">${L()}</span>
     ${t.sheet ? `<span class="tag">${esc(t.sheet)}</span>` : ''}
     <span><b>${kids.length}</b>곳 · ${kidCount}명</span>
     <span>주행 약 <b>${mins}</b>분</span>
@@ -369,11 +458,11 @@ function renderRoute() {
   // 안내 중인 구간
   const active = (t.active || []).map((id) => t.stops.find((s) => s.id === id)).filter((s) => s && !s.done);
   if (t.active && !active.length) t.active = null;
-  const act = $('#activeLeg');
-  act.hidden = !active.length;
+  const box = $('#activeLeg');
+  box.hidden = !active.length;
   if (active.length) {
-    act.innerHTML = `<p>🧭 <b>${rangeText(active)}</b> 안내 중 (${APPS[S.settings.app].label})</p>
-      <button data-act="legDone">✓ 이 구간 하차 끝 — 다음 구간으로</button>`;
+    box.innerHTML = `<p>🧭 <b>${rangeText(active)}</b> 안내 중 (${APPS[S.settings.app].label})</p>
+      <button data-act="legDone">✓ 이 구간 ${act} 끝 — 다음 구간으로</button>`;
   }
 
   // 남은 곳을 구간별로 묶어서 표시
@@ -389,11 +478,12 @@ function renderRoute() {
       html.push(`<li class="leg-head">${li === 0 ? '다음 안내' : `${li + 1}번째 구간`} · ${legs[li].length}곳</li>`);
       lastLeg = li;
     }
+    const doneLabel = s.isReturn ? (s.done ? '도착' : '도착') : (s.done ? '완료' : act);
     html.push(`<li class="stop${s.done ? ' done' : ''}${!s.done && nextIds.has(s.id) ? ' next' : ''}${s.isReturn ? ' ret' : ''}">
       <span class="no">${s.isReturn ? '⌂' : s.no}</span>
       <div class="info"><b>${esc(s.names.join(', '))}</b><small>${esc(s.dest || '')}</small></div>
       ${s.done ? '' : `<button class="mini" data-act="one" data-id="${esc(s.id)}">여기만</button>`}
-      <button class="mini done-btn" data-act="done" data-id="${esc(s.id)}">${s.done ? '완료' : '하차'}</button>
+      <button class="mini done-btn" data-act="done" data-id="${esc(s.id)}">${doneLabel}</button>
     </li>`);
   }
   $('#stopList').innerHTML = html.join('');
@@ -401,7 +491,7 @@ function renderRoute() {
   // 메인 버튼
   const go = $('#btnGo');
   if (!left.length) {
-    go.textContent = '🎉 운행 완료';
+    go.textContent = `🎉 ${L()} 운행 완료`;
     go.disabled = true;
   } else {
     const target = active.length ? active : legs[0];
@@ -415,7 +505,7 @@ function renderRoute() {
 function rangeText(stops) {
   const nums = stops.filter((s) => !s.isReturn).map((s) => s.no);
   const ret = stops.some((s) => s.isReturn) ? ' + 학원' : '';
-  if (!nums.length) return '학원 복귀';
+  if (!nums.length) return isUp() ? '학원 도착' : '학원 복귀';
   return (nums.length === 1 ? `${nums[0]}번` : `${nums[0]}~${nums[nums.length - 1]}번`) + ret;
 }
 
@@ -429,14 +519,15 @@ function switchTab(name) {
 
 function bind() {
   document.querySelectorAll('.tabs button').forEach((b) => b.addEventListener('click', () => switchTab(b.dataset.tab)));
+  document.querySelectorAll('.mode-switch [data-mode]').forEach((b) => b.addEventListener('click', () => setMode(b.dataset.mode)));
   $('#branch').addEventListener('change', (e) => changeBranch(e.target.value));
 
   $('#studentList').addEventListener('change', (e) => {
     const k = e.target.dataset.key;
     if (!k) return;
-    e.target.checked ? S.checked.add(k) : S.checked.delete(k);
+    e.target.checked ? checked().add(k) : checked().delete(k);
     e.target.closest('.stu').classList.toggle('on', e.target.checked);
-    S.dirty = true;
+    S.dirty[mode()] = true;
     saveLocal();
     updateCounts();
   });
@@ -445,10 +536,10 @@ function bind() {
   bindNewStudent();
   document.querySelectorAll('dialog [data-close]').forEach((b) => b.addEventListener('click', () => b.closest('dialog').close('cancel')));
   $('#btnAll').addEventListener('click', () => {
-    S.students.filter((s) => !S.search || s.name.includes(S.search)).forEach((s) => S.checked.add(keyOf(s)));
-    S.dirty = true; saveLocal(); renderStudents();
+    S.students.filter((s) => !S.search || s.name.includes(S.search)).forEach((s) => checked().add(keyOf(s)));
+    S.dirty[mode()] = true; saveLocal(); renderStudents();
   });
-  $('#btnNone').addEventListener('click', () => { S.checked.clear(); S.dirty = true; saveLocal(); renderStudents(); });
+  $('#btnNone').addEventListener('click', () => { checked().clear(); S.dirty[mode()] = true; saveLocal(); renderStudents(); });
   $('#btnReload').addEventListener('click', () => {
     if (S.settings.sort === 'near') refreshHere(true).then(renderStudents);
     loadStudents();
@@ -457,34 +548,36 @@ function bind() {
 
   $('#btnSave').addEventListener('click', async () => {
     busy('저장 중…');
-    try { await saveBoarding(); toast(`승차여부를 저장했어요 (${S.checked.size}명).`); } catch (e) { toast(e.message, { ms: 6000 }); } finally { busy(); }
+    try { await saveBoarding(); toast(`${L()} 체크를 저장했어요 (${checked().size}명).`); } catch (e) { toast(e.message, { ms: 6000 }); } finally { busy(); }
   });
   $('#btnMake').addEventListener('click', () => makeRoute().catch((e) => { busy(); toast(e.message, { ms: 6000 }); }));
   $('#btnRemake').addEventListener('click', () => makeRoute().catch((e) => { busy(); toast(e.message, { ms: 6000 }); }));
   $('#btnReopt').addEventListener('click', () => makeRoute({ remainingOnly: true }).catch((e) => { busy(); toast(e.message, { ms: 6000 }); }));
   $('#btnEnd').addEventListener('click', () => {
-    if (!confirm('운행을 종료하고 경로를 지울까요?')) return;
-    S.trip = null; saveLocal(); renderRoute(); switchTab('pick');
+    if (!confirm(`${L()} 운행을 종료하고 경로를 지울까요?`)) return;
+    setTrip(null); saveLocal(); renderRoute(); switchTab('pick');
   });
 
   $('#btnGo').addEventListener('click', (e) => {
+    const t = trip();
     const ids = (e.currentTarget.dataset.ids || '').split('|').filter(Boolean);
-    const stops = ids.map((id) => S.trip.stops.find((s) => s.id === id)).filter(Boolean);
+    const stops = ids.map((id) => t.stops.find((s) => s.id === id)).filter(Boolean);
     if (!stops.length) return;
-    S.trip.active = ids;
+    t.active = ids;
     renderRoute();
     launchNav(stops);
   });
 
   $('#tab-route').addEventListener('click', (e) => {
     const b = e.target.closest('button[data-act]');
-    if (!b || !S.trip) return;
-    const s = S.trip.stops.find((x) => x.id === b.dataset.id);
+    const t = trip();
+    if (!b || !t) return;
+    const s = t.stops.find((x) => x.id === b.dataset.id);
     if (b.dataset.act === 'done' && s) { s.done = !s.done; renderRoute(); }
     if (b.dataset.act === 'one' && s) launchNav([s]);
     if (b.dataset.act === 'legDone') {
-      (S.trip.active || []).forEach((id) => { const x = S.trip.stops.find((y) => y.id === id); if (x) x.done = true; });
-      S.trip.active = null;
+      (t.active || []).forEach((id) => { const x = t.stops.find((y) => y.id === id); if (x) x.done = true; });
+      t.active = null;
       renderRoute();
       window.scrollTo(0, 0);
     }
@@ -536,7 +629,7 @@ function bind() {
   });
 }
 
-/* ───────── 주소 직접 입력 ───────── */
+/* ───────── 주소 직접 입력 (지금 모드의 주소: 등원이면 등원지, 하원이면 목적지) ───────── */
 function bindAddressEditor() {
   const dlg = $('#dlgAddr');
   const form = $('#formAddr');
@@ -545,7 +638,9 @@ function bindAddressEditor() {
   const applyBtn = $('#btnAddrApply');
   let editing = null;
   let found = null;
+  let editMode = 'down';
   const say = (t) => { result.hidden = !t; result.textContent = t || ''; };
+  const fieldName = (m) => (m === 'up' ? '등원지' : '목적지');
 
   $('#studentList').addEventListener('click', (e) => {
     const b = e.target.closest('[data-edit]');
@@ -553,9 +648,15 @@ function bindAddressEditor() {
     editing = S.students.find((x) => keyOf(x) === b.dataset.edit);
     if (!editing) return;
     found = null;
-    const o = overrideOf(editing);
+    editMode = mode();
+    const o = overrideOf(editing, editMode);
+    const lines = editMode === 'up'
+      ? [`시트 등원지: ${editing.upDest || '(없음 — 목적지로 태워요)'}`, `목적지(집): ${editing.dest || '(없음)'}`]
+      : [`시트 목적지: ${editing.dest || '(없음)'}`];
+    if (o) lines.push(`오늘만 ${L()} 주소: ${o.dest}`);
     $('#addrTitle').textContent = editing.name;
-    $('#addrOrig').textContent = `시트 주소: ${editing.dest || '(없음)'}${o ? `\n오늘만 주소: ${o.dest}` : ''}`;
+    $('#addrOrig').textContent = lines.join('\n');
+    $('#addrLabel').textContent = editMode === 'up' ? '등원 때 태울 곳 바꾸기' : '하원 목적지 주소 바꾸기';
     form.addr.value = o ? o.dest : '';
     $('#btnAddrReset').hidden = !o;
     say('');
@@ -565,7 +666,6 @@ function bindAddressEditor() {
 
   // [주소 확인] 또는 키보드 Enter → 주소 검색 → 확인창
   form.addEventListener('submit', async (e) => {
-    if (e.submitter && e.submitter.value === 'cancel') return;
     e.preventDefault();
     const q = form.addr.value.trim();
     if (!q) { say('주소를 입력하세요.'); return; }
@@ -576,10 +676,16 @@ function bindAddressEditor() {
       if (!point) { say('주소를 찾지 못했어요. 시·구·도로명·건물번호로 입력해 보세요.'); return; }
       found = { dest: q, lat: point.lat, lng: point.lng };
       dlg.close();
+      const fn = fieldName(editMode);
+      const now = editMode === 'up' ? (editing.upDest || '(없음)') : (editing.dest || '(없음)');
+      $('#confirmTitle').textContent = `스프레드시트의 ${fn}도 바꿀까요?`;
+      $('#confirmSheet').textContent = `네, 시트 ${fn}도 바꿀게요`;
+      $('#confirmToday').textContent = `아니요, 오늘 ${LABEL[editMode]}에만 쓸게요`;
       $('#confirmText').innerHTML = `
         <b>${esc(editing.name)}</b>
-        <span class="hint">시트</span><span>${esc(editing.dest || '(없음)')}</span>
+        <span class="hint">시트 ${fn}</span><span>${esc(now)}</span>
         <span class="hint">새 주소</span><span class="new">${esc(found.dest)}</span>
+        ${editMode === 'up' ? '<span class="hint full">하원 목적지(집)는 그대로예요.</span>' : ''}
         <a href="https://map.kakao.com/link/map/${encodeURIComponent(editing.name)},${found.lat},${found.lng}" target="_blank" rel="noopener">📍 지도에서 위치 확인</a>`;
       confirmDlg.returnValue = '';
       confirmDlg.showModal();
@@ -597,7 +703,7 @@ function bindAddressEditor() {
     if (!editing) return;
     dlg.close();
     $('#delTitle').textContent = `${editing.name} 학생을 삭제할까요?`;
-    $('#delText').textContent = `${S.settings.sheet || '시트'}에서 이 학생 줄이 지워져요.\n목적지: ${editing.dest || '(없음)'}\n\n지운 내용은 시트의 '삭제된 학생' 탭에 보관돼요.`;
+    $('#delText').textContent = `${S.settings.sheet || '시트'}에서 이 학생 줄이 지워져요. 등원·하원 정보가 함께 지워져요.\n목적지: ${editing.dest || '(없음)'}${editing.upDest ? `\n등원지: ${editing.upDest}` : ''}\n\n지운 내용은 시트의 '삭제된 학생' 탭에 보관돼요.`;
     delDlg.returnValue = '';
     delDlg.showModal();
   });
@@ -610,8 +716,7 @@ function bindAddressEditor() {
       removeStudentLocally(s);
       toast(`${s.name} 학생을 삭제했어요.`);
     } catch (err) {
-      const old = /알 수 없는 요청|잘못된 요청/.test(err.message);
-      toast(old ? 'Apps Script를 새 버전으로 배포하고 웹앱도 다시 올려야 삭제할 수 있어요.' : err.message, { ms: 7000 });
+      toast(oldApi(err) ? 'Apps Script를 새 버전으로 배포하고 웹앱도 다시 올려야 삭제할 수 있어요.' : err.message, { ms: 7000 });
       if (/시트 내용이 바뀌었/.test(err.message)) loadStudents();
     } finally {
       busy();
@@ -620,35 +725,37 @@ function bindAddressEditor() {
 
   $('#btnAddrReset').addEventListener('click', () => {
     if (!editing) return;
-    clearOverride(editing);
+    clearOverride(editing, editMode);
     saveLocal();
     dlg.close();
     renderStudents();
-    toast('시트 주소로 되돌렸어요.');
+    toast(`시트 주소로 되돌렸어요.`);
   });
 
   confirmDlg.addEventListener('close', async () => {
     const choice = confirmDlg.returnValue;
     const s = editing;
     const f = found;
+    const m = editMode;
     if (!s || !f || (choice !== 'sheet' && choice !== 'today')) return;
     if (choice === 'today') {
-      setOverride(s, f);
-      toast('오늘 경로에만 새 주소를 써요. 시트는 그대로예요.');
+      setOverride(s, f, m);
+      toast(`오늘 ${LABEL[m]}에만 새 주소를 써요. 시트는 그대로예요.`);
     } else {
       busy('시트에 저장 중…');
       try {
+        if (m === 'up' && S.oldScript) throw new Error('알 수 없는 요청');
         const { student } = await api('updateDest', {
-          sheet: S.settings.sheet, row: s.row, name: s.name, dest: f.dest, lat: f.lat, lng: f.lng,
+          sheet: S.settings.sheet, mode: m, row: s.row, name: s.name, dest: f.dest, lat: f.lat, lng: f.lng,
         });
-        Object.assign(s, { dest: student.dest, lat: student.lat, lng: student.lng });
-        clearOverride(s);
+        Object.assign(s, student);
+        clearOverride(s, m);
+        if (m === 'up') S.hasUpDest = true;
         if (S.settings.sheet) S.cache[S.settings.sheet] = S.students;
-        toast('스프레드시트의 목적지를 바꿨어요.');
+        toast(`스프레드시트의 ${fieldName(m)}를 바꿨어요.`);
       } catch (err) {
-        setOverride(s, f);
-        const old = /알 수 없는 요청|잘못된 요청/.test(err.message);
-        toast(`${old ? 'Apps Script(또는 Vercel)를 새 버전으로 배포해야 시트에 저장할 수 있어요.' : `시트 저장 실패: ${err.message}`}\n오늘 경로에는 새 주소를 써요.`, { ms: 7000 });
+        setOverride(s, f, m);
+        toast(`${oldApi(err) ? 'Apps Script를 새 버전으로 배포해야 시트에 저장할 수 있어요.' : `시트 저장 실패: ${err.message}`}\n오늘 ${LABEL[m]}에는 새 주소를 써요.`, { ms: 7000 });
       } finally {
         busy();
       }
@@ -671,11 +778,14 @@ function removeStudentLocally(s) {
     if (row === gone) return null;
     return row > gone ? `${row - 1}${k.slice(i)}` : k;
   };
-  S.checked = new Set([...S.checked].map(shift).filter(Boolean));
-  if (S.overrides[sheet]) {
-    const moved = {};
-    for (const [k, v] of Object.entries(S.overrides[sheet])) { const nk = shift(k); if (nk) moved[nk] = v; }
-    S.overrides[sheet] = moved;
+  for (const m of MODES) {
+    S.checks[m] = new Set([...S.checks[m]].map(shift).filter(Boolean));
+    const ov = (S.overrides[sheet] || {})[m];
+    if (ov) {
+      const moved = {};
+      for (const [k, v] of Object.entries(ov)) { const nk = shift(k); if (nk) moved[nk] = v; }
+      S.overrides[sheet][m] = moved;
+    }
   }
   S.students = S.students.filter((x) => x !== s).map((x) => (x.row > gone ? { ...x, row: x.row - 1 } : x));
   if (sheet) S.cache[sheet] = S.students;
@@ -766,25 +876,38 @@ function bindNewStudent() {
     form.name.focus();
   });
 
-  // 이름 칸에서 Enter → 주소 칸으로
+  // Enter → 다음 칸으로
   form.name.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); form.dest.focus(); }
+  });
+  form.dest.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); form.upDest.focus(); }
   });
 
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     const name = form.name.value.trim();
     const dest = form.dest.value.trim();
+    const upDest = form.upDest.value.trim();
     if (!name) { say('이름을 입력하세요.'); form.name.focus(); return; }
-    if (!dest) { say('목적지 주소를 입력하세요.'); form.dest.focus(); return; }
+    if (!dest) { say('하원 목적지(집) 주소를 입력하세요.'); form.dest.focus(); return; }
+    const m = mode();
     btn.disabled = true;
     btn.textContent = '주소 찾는 중…';
     say('');
     try {
       const { point } = await api('geocode', { q: dest });
-      if (!point) { say('주소를 찾지 못했어요. 시·구·도로명·건물번호로 입력해 보세요.'); return; }
+      if (!point) { say('목적지 주소를 찾지 못했어요. 시·구·도로명·건물번호로 입력해 보세요.'); form.dest.focus(); return; }
+      let up = null;
+      if (upDest) {
+        up = (await api('geocode', { q: upDest })).point;
+        if (!up) { say('등원지 주소를 찾지 못했어요. 비워 두면 목적지(집)에서 태워요.'); form.upDest.focus(); return; }
+      }
       btn.textContent = '저장 중…';
-      const payload = { sheet: S.settings.sheet, name, dest, lat: point.lat, lng: point.lng, boarded: form.boarded.checked };
+      const payload = {
+        sheet: S.settings.sheet, mode: m, name, dest, lat: point.lat, lng: point.lng,
+        upDest, upLat: up && up.lat, upLng: up && up.lng, boarded: form.boarded.checked,
+      };
       let res = await api('addStudent', payload);
       if (res.duplicate) {
         const ok = confirm(`'${name}' 학생이 이미 있어요.\n(${res.existing.join(' / ')})\n그래도 추가할까요?`);
@@ -793,8 +916,9 @@ function bindNewStudent() {
       }
       const st = res.student;
       S.students.push(st);
+      if (st.upDest) S.hasUpDest = true;
       if (S.settings.sheet) S.cache[S.settings.sheet] = S.students;
-      if (st.boarded) S.checked.add(keyOf(st));
+      if (form.boarded.checked) S.checks[m].add(keyOf(st));
       S.search = '';
       $('#search').value = '';
       saveLocal();
@@ -802,10 +926,10 @@ function bindNewStudent() {
       renderStudents();
       const li = document.querySelector(`[data-key="${CSS.escape(keyOf(st))}"]`);
       if (li) li.closest('.stu').scrollIntoView({ block: 'center', behavior: 'smooth' });
-      toast(`${esc(st.name)} 학생을 ${esc(S.settings.sheet || '시트')}에 추가했어요. <a href="https://map.kakao.com/link/map/${encodeURIComponent(st.name)},${st.lat},${st.lng}" target="_blank" rel="noopener">위치 확인</a>`, { html: true, ms: 6000 });
+      const e2 = eff(st);
+      toast(`${esc(st.name)} 학생을 ${esc(S.settings.sheet || '시트')}에 추가했어요. <a href="https://map.kakao.com/link/map/${encodeURIComponent(st.name)},${e2.lat},${e2.lng}" target="_blank" rel="noopener">위치 확인</a>`, { html: true, ms: 6000 });
     } catch (err) {
-      const old = /알 수 없는 요청|잘못된 요청/.test(err.message);
-      say(old ? 'Apps Script를 새 버전으로 배포하고 웹앱도 다시 올려야 학생을 추가할 수 있어요.' : err.message);
+      say(oldApi(err) ? 'Apps Script를 새 버전으로 배포하고 웹앱도 다시 올려야 학생을 추가할 수 있어요.' : err.message);
     } finally {
       btn.disabled = false;
       btn.textContent = '시트에 저장';
@@ -820,10 +944,11 @@ function init() {
   const d = new Date();
   $('#today').textContent = `${d.getMonth() + 1}월 ${d.getDate()}일 (${'일월화수목금토'[d.getDay()]})`;
   bind();
+  applyModeUI();
   renderBranches();
   renderStudents();
   renderRoute();
-  if (S.trip && remaining().length) switchTab('route');
+  if (trip() && remaining().length) switchTab('route');
   loadStudents({ quiet: S.students.length > 0 });
 }
 init();
