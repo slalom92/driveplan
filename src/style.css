@@ -43,7 +43,7 @@ body[data-mode="mix"] #formNew .check input { accent-color: #b98a00; }
 .stu.mixrow .who { flex: 1; min-width: 0; display: grid; padding: 10px 0; }
 .stu.mixrow.on-down { border-color: #ffc400; }
 .stu.mixrow.on-up { border-color: #57d68d; }
-.stu.mixrow.on-down.on-up { border-color: var(--danger); }
+.stu.mixrow.on-down.on-up { border-color: var(--danger); }   /* 등원·하원 모드에서 따로 체크해 둔 경우만 생김 */
 .mix-btns { display: flex; gap: 6px; padding: 0 8px; }
 .mix-btns button { min-width: 52px; min-height: 44px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); font-weight: 800; font-size: 15px; color: var(--sub); }
 .mix-btns [data-mix="down"][aria-pressed="true"] { background: #ffc400; border-color: #ffc400; color: #1d1a12; }
@@ -75,7 +75,7 @@ body[data-mode="mix"] #formNew .check input { accent-color: #b98a00; }
 }
 .branch:not([hidden]) + .today { margin-left: 4px; }
 @media (max-width: 420px) { .today { display: none; } .branch { margin-right: auto; } }
-.icon { border: 0; background: rgba(0,0,0,.08); border-radius: 10px; width: 40px; height: 40px; font-size: 20px; color: var(--bus-ink); }
+.icon { margin-left: auto; border: 0; background: rgba(0,0,0,.08); border-radius: 10px; width: 40px; height: 40px; font-size: 20px; color: var(--bus-ink); }
 
 .tabs { display: flex; background: var(--card); border-bottom: 1px solid var(--line); position: sticky; top: calc(env(safe-area-inset-top) + 60px); z-index: 4; }
 .tabs button { flex: 1; border: 0; background: none; padding: 13px 0; font-weight: 700; color: var(--sub); border-bottom: 3px solid transparent; }
@@ -182,10 +182,10 @@ fieldset > * { min-width: 0; }
 .hint { color: var(--sub); font-size: 13px; }
 .dlg-actions { display: flex; gap: 8px; }
 .dlg-col { display: grid; gap: 8px; }
-#formAddr, #formNew, #dlgConfirm form, #dlgDelete form { padding: 20px; display: grid; gap: 12px; }
-#formAddr h2, #formNew h2, #dlgConfirm h2, #dlgDelete h2 { margin: 0; font-size: 20px; }
+#formAddr, #formNew, #formPw, #dlgConfirm form, #dlgDelete form { padding: 20px; display: grid; gap: 12px; }
+#formAddr h2, #formNew h2, #formPw h2, #dlgConfirm h2, #dlgDelete h2 { margin: 0; font-size: 20px; }
 #formAddr label, #formNew label { display: grid; gap: 6px; font-weight: 700; font-size: 15px; }
-#formAddr input, #formNew input:not([type=checkbox]) { padding: 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--bg); min-width: 0; }
+#formAddr input, #formPw input, #formNew input:not([type=checkbox]) { padding: 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--bg); min-width: 0; }
 #formNew .check { display: flex; align-items: center; gap: 8px; font-weight: 600; }
 #formNew .check input { width: 22px; height: 22px; accent-color: #d9a400; }
 #formNew .hint, #formAddr .hint, .confirm-text .hint { margin: 0; }

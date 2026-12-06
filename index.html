@@ -131,6 +131,18 @@
     </form>
   </dialog>
 
+  <dialog id="dlgPw">
+    <form method="dialog" id="formPw">
+      <h2>비밀번호</h2>
+      <p id="pwHint" class="hint">이 앱은 비밀번호로 잠겨 있어요. 한 번 입력하면 이 기기에 기억돼요.</p>
+      <input name="pw" type="password" autocomplete="current-password" enterkeyhint="done" aria-label="비밀번호">
+      <div class="dlg-actions">
+        <button type="button" class="ghost" data-close>닫기</button>
+        <button value="ok" class="primary">확인</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="dlgDelete">
     <form method="dialog">
       <h2 id="delTitle">학생을 삭제할까요?</h2>

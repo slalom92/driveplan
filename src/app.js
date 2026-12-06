@@ -149,9 +149,13 @@ async function api(action, payload = {}, retried = false) {
         ? '서버 함수(/api/sheet)를 찾지 못했어요. npm run dev 또는 Vercel 배포 주소로 열어 주세요.'
         : `서버 응답을 읽지 못했어요 (HTTP ${res.status}).`);
     }
-    if (res.status === 401 && data.needPassword && !retried) {
-      const input = window.prompt(pw ? '비밀번호가 틀렸어요. 다시 입력하세요.' : '비밀번호를 입력하세요.');
-      if (input) { store.set('hawon.pw', input.trim()); return api(action, payload, true); }
+    if (res.status === 401 && data.needPassword) {
+      if (pw) store.set('hawon.pw', '');       // 틀린 비밀번호는 지워서 다음에 다시 묻게 함
+      if (!retried) {
+        const input = await askPassword(!!pw);
+        if (input) { store.set('hawon.pw', input); return api(action, payload, true); }
+      }
+      throw new Error(pw ? '비밀번호가 틀렸어요. ↻를 눌러 다시 입력하세요.' : '비밀번호가 필요해요. ↻를 눌러 입력하세요.');
     }
     if (!data.ok) throw new Error(data.error || '알 수 없는 오류');
     if (data.warnings && data.warnings.length) toast(data.warnings.join('\n'), { ms: 6000 });
@@ -163,6 +167,32 @@ async function api(action, payload = {}, retried = false) {
   } finally {
     clearTimeout(timer);
   }
+}
+
+/**
+ * 비밀번호 입력 창 (브라우저 기본 prompt 창은 카톡 등 앱 안 브라우저·홈 화면 앱에서 막히는 경우가 있어 직접 만듦)
+ * 여러 요청이 동시에 비밀번호를 물어도 창은 하나만 띄움
+ */
+let pwAsk = null;
+function askPassword(wrong) {
+  if (pwAsk) return pwAsk;
+  const dlg = $('#dlgPw');
+  const form = $('#formPw');
+  $('#pwHint').textContent = wrong
+    ? '비밀번호가 틀렸어요. 다시 입력하세요.'
+    : '이 앱은 비밀번호로 잠겨 있어요. 한 번 입력하면 이 기기에 기억돼요.';
+  form.pw.value = '';
+  busy();
+  pwAsk = new Promise((resolve) => {
+    dlg.addEventListener('close', () => {
+      pwAsk = null;
+      resolve(dlg.returnValue === 'ok' ? form.pw.value.trim() : null);
+    }, { once: true });
+  });
+  dlg.returnValue = '';
+  dlg.showModal();
+  form.pw.focus();
+  return pwAsk;
 }
 
 function getPosition() {
@@ -421,6 +451,15 @@ async function makeRoute({ remainingOnly = false } = {}) {
     stops = prev.stops.filter((s) => !s.done && !s.isReturn);
     load0 = (prev.load0 || 0) + doneStops.reduce((n, s) => n + (s.delta || 0), 0);
   } else {
+    // 함께 모드: 등원·하원 모드에서 따로 체크해 둔 탓에 둘 다 선택된 학생이 있으면 먼저 고르게 함 (시트 저장 전)
+    if (m === 'mix') {
+      const both = S.students.filter((s) => S.checks.down.has(keyOf(s)) && S.checks.up.has(keyOf(s)));
+      if (both.length) {
+        switchTab('pick');
+        toast(`하원과 등원이 둘 다 선택된 학생이 있어요: ${both.map((s) => s.name).join(', ')}\n한 가지만 골라 주세요.`, { ms: 7000 });
+        return;
+      }
+    }
     busy(`${L()} 체크 저장 중…`);
     try { await saveBoarding(); } catch (e) { toast(`시트 저장 실패: ${e.message}\n경로는 계속 만들어요.`, { ms: 6000 }); }
     let sel;
@@ -646,8 +685,14 @@ function bind() {
     const b = e.target.closest('[data-mix]');
     if (!b) return;
     const m = b.dataset.mix;
+    const other = m === 'up' ? 'down' : 'up';
     const k = b.dataset.key;
-    S.checks[m].has(k) ? S.checks[m].delete(k) : S.checks[m].add(k);
+    if (S.checks[m].has(k)) {
+      S.checks[m].delete(k);                    // 다시 누르면 선택 해제
+    } else {
+      S.checks[m].add(k);
+      if (S.checks[other].delete(k)) S.dirty[other] = true;   // 하원·등원 중 하나만
+    }
     S.dirty[m] = true;
     saveLocal();
     renderStudents();
