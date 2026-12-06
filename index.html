@@ -17,6 +17,7 @@
     <h1 class="sr-only">등·하원 경로</h1>
     <div class="mode-switch" role="radiogroup" aria-label="등원 또는 하원">
       <button type="button" role="radio" data-mode="up">등원</button>
+      <button type="button" role="radio" data-mode="mix" aria-label="등원 하원 함께">함께</button>
       <button type="button" role="radio" data-mode="down">하원</button>
     </div>
     <select id="branch" class="branch" aria-label="지점 선택" hidden></select>
@@ -95,8 +96,12 @@
         </div>
         <small id="academyInfo" class="hint"></small>
         <label class="check"><input type="checkbox" name="returnToAcademy"> 하원: 마지막에 학원으로 복귀하는 경로로 계산</label>
-        <small class="hint">등원 경로는 학원 주소가 있으면 항상 학원 도착까지 계산해요. 위치 권한이 없을 때는 학원을 출발지로 씁니다.</small>
+        <small class="hint">등원·함께 경로는 학원 주소가 있으면 항상 학원 도착까지 계산해요. 위치 권한이 없을 때는 학원을 출발지로 씁니다.</small>
       </fieldset>
+      <label>차량 정원 (아이 몇 명까지, 선택)
+        <input name="capacity" type="number" min="0" max="60" inputmode="numeric" placeholder="비우면 제한 없음">
+      </label>
+      <small class="hint">'함께' 모드에서 내릴 아이와 태울 아이가 섞일 때, 어느 순간에도 이 인원을 넘지 않도록 순서를 정해요.</small>
       <div class="dlg-actions">
         <button type="button" id="btnTest" class="ghost">연결 테스트</button>
         <button type="button" class="ghost" data-close>닫기</button>
@@ -108,6 +113,10 @@
   <dialog id="dlgAddr">
     <form method="dialog" id="formAddr">
       <h2 id="addrTitle">목적지</h2>
+      <div id="addrWhich" class="which" hidden>
+        <button type="button" data-which="down">하원 목적지</button>
+        <button type="button" data-which="up">등원지</button>
+      </div>
       <p id="addrOrig" class="hint"></p>
       <label><span id="addrLabel">목적지 주소 바꾸기</span>
         <input name="addr" autocomplete="off" enterkeyhint="search" placeholder="도로명주소 (예: 수원시 영통구 광교중앙로 140)">
@@ -145,7 +154,7 @@
       <label><span>등원지 <small class="hint">선택 · 비우면 집에서 태워요</small></span>
         <input name="upDest" autocomplete="off" enterkeyhint="done" placeholder="예: OO초등학교 정문 주소">
       </label>
-      <label class="check"><input type="checkbox" name="boarded" checked> <span>오늘 <span data-l>하원</span> 타는 학생으로 체크</span></label>
+      <label class="check"><input type="checkbox" name="boarded" checked> <span>오늘 <span id="newBoardLabel">하원</span> 타는 학생으로 체크</span></label>
       <p id="newResult" class="hint warn-text" hidden></p>
       <div class="dlg-actions">
         <button type="button" class="ghost" data-close>닫기</button>

@@ -1,6 +1,6 @@
 import {
   buildMatrix, solveOrder, pathCost, groupStops, chunkLegs, navUrl, androidIntent, APPS,
-  haversine,
+  haversine, maxLoad,
 } from './route.js';
 
 /* ───────── 저장소 ───────── */
@@ -9,9 +9,10 @@ const store = {
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* 저장 불가 환경 */ } },
 };
 
-const MODES = ['up', 'down'];
-const LABEL = { up: '등원', down: '하원' };
-const DEFAULTS = { app: 'naver', via: 5, academy: null, returnToAcademy: false, sheet: '', sort: 'sheet', mode: 'down' };
+const MODES = ['up', 'down'];                 // 시트에 저장되는 체크 종류
+const LABEL = { up: '등원', down: '하원', mix: '등·하원' };
+const THEME = { up: '#57d68d', down: '#ffc400', mix: '#7cb8ff' };
+const DEFAULTS = { app: 'naver', via: 5, academy: null, returnToAcademy: false, sheet: '', sort: 'sheet', mode: 'down', capacity: 0 };
 // 예전 버전에서 기기에 저장했던 URL·토큰은 지움 (이제 서버 환경변수에서만 사용)
 const { apiUrl: _u, token: _t, ...savedSettings } = store.get('hawon.settings', {});
 
@@ -26,7 +27,7 @@ const S = {
   students: store.get('hawon.students', []),
   checks: { up: new Set(savedChecks.up || []), down: new Set(savedChecks.down || []) },
   dirty: { up: false, down: false, ...(store.get('hawon.dirtyBy', null) || {}) },
-  trips: { up: savedTrips.up || null, down: savedTrips.down || null },
+  trips: { up: savedTrips.up || null, down: savedTrips.down || null, mix: savedTrips.mix || null },
   sheets: store.get('hawon.sheets', []),
   cache: store.get('hawon.cache', {}),          // 지점별 마지막 학생 목록 (지점 전환 시 바로 표시)
   overrides: store.get('hawon.overrides', {}),  // { 지점: { up|down: { 학생키: {dest, lat, lng, date} } } } — 오늘만 쓰는 주소
@@ -44,11 +45,15 @@ const saveLocal = () => {
   store.set('hawon.overrides', S.overrides);
 };
 
-/* ───────── 모드(등원/하원) ───────── */
-const mode = () => (S.settings.mode === 'up' ? 'up' : 'down');
+/* ───────── 모드(등원 / 함께 / 하원) ───────── */
+const mode = () => (['up', 'down', 'mix'].includes(S.settings.mode) ? S.settings.mode : 'down');
 const isUp = () => mode() === 'up';
+const isMix = () => mode() === 'mix';
+/** 주소·'오늘만' 주소를 볼 때의 기준 (함께 모드는 집 주소 기준) */
+const addrM = () => (mode() === 'up' ? 'up' : 'down');
 const L = () => LABEL[mode()];
-const checked = () => S.checks[mode()];
+/** 등원/하원 모드의 체크 (함께 모드에서는 S.checks.up/down을 직접 씀) */
+const checked = () => S.checks[addrM()];
 const trip = () => S.trips[mode()];
 const setTrip = (t) => { S.trips[mode()] = t; };
 /** 시트의 그 모드 체크값 */
@@ -66,24 +71,24 @@ const todayStr = () => {
 };
 
 /** 시트에 적힌 그 모드의 주소. 등원인데 등원지가 비어 있으면 목적지(집)를 씀 */
-function sheetAddr(s, m = mode()) {
+function sheetAddr(s, m = addrM()) {
   if (m === 'up' && s.upDest) return { dest: s.upDest, lat: s.upLat ?? null, lng: s.upLng ?? null, kind: 'upDest' };
   return { dest: s.dest, lat: s.lat ?? null, lng: s.lng ?? null, kind: 'dest' };
 }
-const overrideOf = (s, m = mode()) => ((S.overrides[S.settings.sheet] || {})[m] || {})[keyOf(s)] || null;
+const overrideOf = (s, m = addrM()) => ((S.overrides[S.settings.sheet] || {})[m] || {})[keyOf(s)] || null;
 /** 경로·화면에 실제로 쓸 학생 정보 (오늘만 주소가 있으면 그걸로) */
-function eff(s, m = mode()) {
+function eff(s, m = addrM()) {
   const o = overrideOf(s, m);
   const b = sheetAddr(s, m);
   return o
     ? { ...s, dest: o.dest, lat: o.lat, lng: o.lng, override: true, kind: b.kind }
     : { ...s, dest: b.dest, lat: b.lat, lng: b.lng, override: false, kind: b.kind };
 }
-function setOverride(s, f, m = mode()) {
+function setOverride(s, f, m = addrM()) {
   const bySheet = (S.overrides[S.settings.sheet] ||= {});
   (bySheet[m] ||= {})[keyOf(s)] = { dest: f.dest, lat: f.lat, lng: f.lng, date: todayStr() };
 }
-function clearOverride(s, m = mode()) {
+function clearOverride(s, m = addrM()) {
   const bySheet = S.overrides[S.settings.sheet];
   if (bySheet && bySheet[m]) delete bySheet[m][keyOf(s)];
 }
@@ -104,9 +109,12 @@ function purgeOverrides() {
 }
 
 const selKey = () => {
-  const ov = (S.overrides[S.settings.sheet] || {})[mode()] || {};
-  const keys = [...checked()].sort().map((k) => (ov[k] ? `${k}@${ov[k].lat},${ov[k].lng}` : k));
-  return `${mode()}:${S.settings.sheet}:${keys.join(',')}`;
+  const part = (m) => {
+    const ov = (S.overrides[S.settings.sheet] || {})[m] || {};
+    return [...S.checks[m]].sort().map((k) => (ov[k] ? `${k}@${ov[k].lat},${ov[k].lng}` : k)).join(',');
+  };
+  const body = isMix() ? `down=${part('down')};up=${part('up')}` : part(mode());
+  return `${mode()}:${S.settings.sheet}:${body}`;
 };
 
 let toastTimer;
@@ -199,7 +207,8 @@ function applyModeUI() {
   const m = mode();
   document.body.dataset.mode = m;
   document.title = `${L()} 경로`;
-  document.querySelector('meta[name="theme-color"]').setAttribute('content', m === 'up' ? '#57d68d' : '#ffc400');
+  document.querySelector('meta[name="theme-color"]').setAttribute('content', THEME[m]);
+  $('#btnAll').hidden = m === 'mix';
   document.querySelectorAll('.mode-switch [data-mode]').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.mode === m)));
   document.querySelectorAll('[data-l]').forEach((el) => { el.textContent = L(); });
 }
@@ -213,7 +222,12 @@ function setMode(m) {
   renderRoute();
   // 이 모드에 안내 중인 경로가 있으면 경로 탭, 없으면 학생 선택 탭
   switchTab(trip() && remaining().length ? 'route' : 'pick');
-  toast(`${L()} 모드예요. ${m === 'up' ? '태울 곳을 돌고 학원에 도착하는 경로를 만들어요.' : '학원에서 출발해 아이들 집에 내려주는 경로를 만들어요.'}`);
+  const how = {
+    up: '태울 곳을 돌고 학원에 도착하는 경로를 만들어요.',
+    down: '학원에서 출발해 아이들 집에 내려주는 경로를 만들어요.',
+    mix: '내릴 아이와 태울 아이를 함께 골라, 한 번에 돌고 학원으로 돌아오는 경로를 만들어요.',
+  }[m];
+  toast(`${L()} 모드예요. ${how}`);
 }
 
 /* ───────── 학생 목록 ───────── */
@@ -300,7 +314,9 @@ function renderStudents() {
   const q = S.search.trim();
   const list = sortStudents(S.students.filter((s) => !q || s.name.includes(q)));
   renderSortBar();
-  const bad = S.students.map((s) => eff(s)).filter((s) => s.lat == null);
+  const bad = isMix()
+    ? S.students.filter((s) => (S.checks.down.has(keyOf(s)) && eff(s, 'down').lat == null) || (S.checks.up.has(keyOf(s)) && eff(s, 'up').lat == null))
+    : S.students.map((s) => eff(s)).filter((s) => s.lat == null);
   if (S.oldScript === 'branch') showListMsg(`Apps Script가 예전 버전이라 지점 목록을 받지 못했어요.\n${REDEPLOY}`, true);
   else if (S.oldScript === 'mode' && isUp()) showListMsg(`Apps Script가 예전 버전이라 등원 체크를 시트에 저장할 수 없어요.\n${REDEPLOY}`, true);
   else if (!S.students.length && !S.sheets.length) showListMsg('학생 목록을 불러오는 중이에요…');
@@ -310,6 +326,7 @@ function renderStudents() {
 
   const set = checked();
   $('#studentList').innerHTML = list.map((orig) => {
+    if (isMix()) return mixRow(orig);
     const s = eff(orig);
     const k = keyOf(s);
     const on = set.has(k);
@@ -330,7 +347,40 @@ function renderStudents() {
   updateCounts();
 }
 
+/** 함께 모드의 학생 줄: [하원] [등원] 버튼으로 내릴 아이·태울 아이를 고름 */
+function mixRow(orig) {
+  const k = keyOf(orig);
+  const down = S.checks.down.has(k);
+  const up = S.checks.up.has(k);
+  const home = eff(orig, 'down');
+  const pick = eff(orig, 'up');
+  const lines = [];
+  if (up && !down) {
+    lines.push(`${pick.override ? '<span class="badge-today">오늘만</span>' : (pick.kind === 'upDest' ? '<span class="badge-up">등원지</span>' : '')}${esc(pick.dest || '주소 없음')}${pick.lat == null ? ' · 위치 못 찾음' : ''}`);
+  } else {
+    lines.push(`${home.override ? '<span class="badge-today">오늘만</span>' : ''}${esc(home.dest || '주소 없음')}${home.lat == null ? ' · 위치 못 찾음' : ''}`);
+  }
+  const bad = (down && home.lat == null) || (up && pick.lat == null);
+  return `<li class="stu mixrow${down ? ' on-down' : ''}${up ? ' on-up' : ''}">
+    <div class="who"><span class="name">${esc(orig.name)}${distText(orig)}</span>
+      <span class="dest${bad ? ' bad' : ''}">${lines.join('')}</span></div>
+    <div class="mix-btns">
+      <button type="button" data-mix="down" data-key="${esc(k)}" aria-pressed="${down}">하원</button>
+      <button type="button" data-mix="up" data-key="${esc(k)}" aria-pressed="${up}">등원</button>
+    </div>
+    <button type="button" class="edit" data-edit="${esc(k)}" aria-label="${esc(orig.name)} 수정">수정</button></li>`;
+}
+
 function updateCounts() {
+  if (isMix()) {
+    const d = S.checks.down.size;
+    const u = S.checks.up.size;
+    $('#pickCount').textContent = d + u;
+    $('#btnMake').textContent = d + u ? `경로 만들기 · 하원 ${d} · 등원 ${u}` : '등·하원 경로 만들기';
+    $('#btnMake').disabled = !(d + u);
+    if (trip()) $('#staleMsg').hidden = trip().selKey === selKey();
+    return;
+  }
   const n = checked().size;
   $('#pickCount').textContent = n;
   $('#btnMake').textContent = n ? `저장하고 ${L()} 경로 만들기 (${n}명)` : `저장하고 ${L()} 경로 만들기`;
@@ -338,8 +388,12 @@ function updateCounts() {
   if (trip()) $('#staleMsg').hidden = trip().selKey === selKey();
 }
 
-async function saveBoarding() {
-  const m = mode();
+async function saveBoarding(m = mode()) {
+  if (m === 'mix') {                         // 함께 모드: 하원 체크와 등원 체크를 둘 다 저장
+    await saveBoarding('down');
+    await saveBoarding('up');
+    return;
+  }
   const set = S.checks[m];
   const list = S.students.filter((s) => set.has(keyOf(s))).map((s) => ({ row: s.row, name: s.name }));
   if (S.oldScript === 'mode' && m === 'up') throw new Error(`Apps Script가 예전 버전이라 등원 체크를 저장하지 못했어요.`);
@@ -361,19 +415,36 @@ async function makeRoute({ remainingOnly = false } = {}) {
   let doneStops = [];
   let stops;
 
+  let load0 = 0;                               // 출발할 때 차에 타고 있는 아이 수 (함께 모드)
   if (remainingOnly && prev) {
     doneStops = prev.stops.filter((s) => s.done && !s.isReturn);
     stops = prev.stops.filter((s) => !s.done && !s.isReturn);
+    load0 = (prev.load0 || 0) + doneStops.reduce((n, s) => n + (s.delta || 0), 0);
   } else {
     busy(`${L()} 체크 저장 중…`);
     try { await saveBoarding(); } catch (e) { toast(`시트 저장 실패: ${e.message}\n경로는 계속 만들어요.`, { ms: 6000 }); }
-    const sel = S.students.filter((s) => checked().has(keyOf(s))).map((s) => eff(s));
+    let sel;
+    if (m === 'mix') {
+      const drops = S.students.filter((s) => S.checks.down.has(keyOf(s))).map((s) => ({ ...eff(s, 'down'), kind: 'down' }));
+      const picks = S.students.filter((s) => S.checks.up.has(keyOf(s))).map((s) => ({ ...eff(s, 'up'), kind: 'up' }));
+      load0 = drops.length;
+      sel = [...drops, ...picks];
+    } else {
+      sel = S.students.filter((s) => checked().has(keyOf(s))).map((s) => eff(s));
+    }
     const missing = sel.filter((s) => s.lat == null);
     if (missing.length) toast(`위치를 모르는 ${missing.map((s) => s.name).join(', ')}은(는) 경로에서 빠졌어요.`, { ms: 6000 });
     stops = groupStops(sel.filter((s) => s.lat != null));
   }
   if (!stops.length) { busy(); toast('경로에 넣을 곳이 없어요.'); return; }
-  if (m === 'up' && !academy) toast('등원 경로가 학원에 도착하도록 하려면 ⚙ 설정에서 학원 주소를 넣어 주세요.', { ms: 6000 });
+  const hasPick = m === 'up' || (m === 'mix' && stops.some((s) => s.delta > 0 || (s.people || []).some((p) => p.kind === 'up')));
+  if (hasPick && !academy) toast('태운 아이를 학원에 내려주는 경로가 되려면 ⚙ 설정에서 학원 주소를 넣어 주세요.', { ms: 6000 });
+  const capacity = Number(S.settings.capacity) || 0;
+  if (m === 'mix' && capacity && load0 > capacity) {
+    busy();
+    toast(`하원할 아이(${load0}명)가 정원(${capacity}명)보다 많아요. 체크나 ⚙ 설정의 정원을 확인하세요.`, { ms: 7000 });
+    return;
+  }
 
   busy('현재 위치 확인 중…');
   let origin;
@@ -385,7 +456,7 @@ async function makeRoute({ remainingOnly = false } = {}) {
     toast(`${e.message} 학원을 출발지로 계산해요.`);
   }
 
-  const wantEnd = m === 'up' ? !!academy : (returnToAcademy && !!academy);
+  const wantEnd = hasPick ? !!academy : (returnToAcademy && !!academy);
   const end = wantEnd ? { lat: academy.lat, lng: academy.lng } : null;
   const points = [origin, ...stops, ...(end ? [end] : [])];
 
@@ -401,18 +472,34 @@ async function makeRoute({ remainingOnly = false } = {}) {
   const M = buildMatrix(points, road);
   const idx = stops.map((_, i) => i + 1);
   const endIdx = end ? points.length - 1 : null;
-  const order = solveOrder(M, idx, 0, endIdx);
+  let order;
+  let capNote = '';
+  if (m === 'mix' && capacity) {
+    const delta = {};
+    stops.forEach((s, i) => { delta[i + 1] = s.delta || 0; });
+    const cap = { load0, delta, max: capacity };
+    order = solveOrder(M, idx, 0, endIdx, cap);
+    if (!order) {
+      capNote = 'over';
+      const picks = stops.reduce((n, s) => n + (s.people || []).filter((p) => p.kind === 'up').length, 0);
+      toast(picks > capacity
+        ? `등원할 아이(${picks}명)가 정원(${capacity}명)보다 많아 한 번에 다 태울 수 없어요. 정원 제한 없이 계산했어요.`
+        : `정원 ${capacity}명 안에서 도는 순서를 찾지 못했어요. 정원 제한 없이 계산했으니 순서를 확인하세요.`, { ms: 8000 });
+    }
+  }
+  if (!order) order = solveOrder(M, idx, 0, endIdx);
   const totalSec = pathCost(M, [0, ...order, ...(endIdx != null ? [endIdx] : [])]);
 
   const base = doneStops.length;
   const ordered = order.map((i, k) => ({
     id: points[i].id, lat: points[i].lat, lng: points[i].lng, dest: points[i].dest, names: points[i].names,
+    people: points[i].people || [], delta: points[i].delta || 0,
     no: base + k + 1, done: false,
   }));
   if (end) {
     ordered.push({
       id: '__academy', lat: end.lat, lng: end.lng, dest: academy.addr,
-      names: [m === 'up' ? '학원 도착' : '학원 복귀'], no: null, isReturn: true, done: false,
+      names: [hasPick ? '학원 도착' : '학원 복귀'], no: null, isReturn: true, done: false,
     });
   }
 
@@ -423,6 +510,10 @@ async function makeRoute({ remainingOnly = false } = {}) {
     selKey: remainingOnly && prev ? prev.selKey : selKey(),
     mode: basis,
     totalSec,
+    load0,
+    capacity: m === 'mix' ? capacity : 0,
+    peak: m === 'mix' ? maxLoad(order, { load0, delta: Object.fromEntries(order.map((i) => [i, points[i].delta || 0])) }) : 0,
+    capNote,
     stops: [...doneStops, ...ordered],
     active: null,
   });
@@ -435,9 +526,23 @@ async function makeRoute({ remainingOnly = false } = {}) {
 /* ───────── 경로 화면 ───────── */
 function remaining() { const t = trip(); return t ? t.stops.filter((s) => !s.done) : []; }
 
+/** 정차지에서 할 일: 함께 모드는 내리는 아이/태우는 아이에 따라 */
+function stopAct(s) {
+  if (s.isReturn) return '도착';
+  const kinds = new Set((s.people || []).map((p) => p.kind));
+  if (kinds.size === 2) return '완료';
+  if (kinds.has('up')) return '승차';
+  if (kinds.has('down')) return '하차';
+  return isUp() ? '승차' : '하차';
+}
+function peopleHtml(s) {
+  if (!s.people || !s.people.length) return esc(s.names.join(', '));
+  return s.people.map((p) => `${esc(p.name)}<i class="k ${p.kind}">${p.kind === 'up' ? '승차' : '하차'}</i>`).join(' ');
+}
+
 function renderRoute() {
   const t = trip();
-  const act = isUp() ? '승차' : '하차';
+  const act = isMix() ? '' : (isUp() ? '승차' : '하차');
   $('#routeEmpty').hidden = !!t;
   $('#routeBody').hidden = !t;
   $('#routeCount').textContent = t ? remaining().filter((s) => !s.isReturn).length : '';
@@ -447,10 +552,16 @@ function renderRoute() {
   const kids = t.stops.filter((s) => !s.isReturn);
   const kidCount = kids.reduce((n, s) => n + s.names.length, 0);
   const mins = Math.round(t.totalSec / 60);
+  const ppl = kids.flatMap((s) => s.people || []);
+  const nDown = ppl.filter((p) => p.kind === 'down').length;
+  const nUp = ppl.filter((p) => p.kind === 'up').length;
+  const mixInfo = t.kind === 'mix'
+    ? `<span>하원 <b>${nDown}</b> · 등원 <b>${nUp}</b>명</span>${t.capacity ? `<span class="tag ${t.capNote ? 'warn-tag' : ''}">최대 ${t.peak}명 탑승 / 정원 ${t.capacity}</span>` : ''}`
+    : `<span><b>${kids.length}</b>곳 · ${kidCount}명</span>`;
   $('#routeSummary').innerHTML = `
     <span class="tag mode-tag">${L()}</span>
     ${t.sheet ? `<span class="tag">${esc(t.sheet)}</span>` : ''}
-    <span><b>${kids.length}</b>곳 · ${kidCount}명</span>
+    ${mixInfo}
     <span>주행 약 <b>${mins}</b>분</span>
     <span class="tag ${t.mode === 'road' ? 'road' : ''}">${t.mode === 'road' ? '실제 도로 기준' : '직선거리 추정'}</span>`;
   $('#staleMsg').hidden = t.selKey === selKey();
@@ -462,7 +573,7 @@ function renderRoute() {
   box.hidden = !active.length;
   if (active.length) {
     box.innerHTML = `<p>🧭 <b>${rangeText(active)}</b> 안내 중 (${APPS[S.settings.app].label})</p>
-      <button data-act="legDone">✓ 이 구간 ${act} 끝 — 다음 구간으로</button>`;
+      <button data-act="legDone">✓ 이 구간 ${act ? `${act} ` : ''}끝 — 다음 구간으로</button>`;
   }
 
   // 남은 곳을 구간별로 묶어서 표시
@@ -478,10 +589,10 @@ function renderRoute() {
       html.push(`<li class="leg-head">${li === 0 ? '다음 안내' : `${li + 1}번째 구간`} · ${legs[li].length}곳</li>`);
       lastLeg = li;
     }
-    const doneLabel = s.isReturn ? (s.done ? '도착' : '도착') : (s.done ? '완료' : act);
+    const doneLabel = s.done && !s.isReturn ? '완료' : stopAct(s);
     html.push(`<li class="stop${s.done ? ' done' : ''}${!s.done && nextIds.has(s.id) ? ' next' : ''}${s.isReturn ? ' ret' : ''}">
       <span class="no">${s.isReturn ? '⌂' : s.no}</span>
-      <div class="info"><b>${esc(s.names.join(', '))}</b><small>${esc(s.dest || '')}</small></div>
+      <div class="info"><b>${peopleHtml(s)}</b><small>${esc(s.dest || '')}</small></div>
       ${s.done ? '' : `<button class="mini" data-act="one" data-id="${esc(s.id)}">여기만</button>`}
       <button class="mini done-btn" data-act="done" data-id="${esc(s.id)}">${doneLabel}</button>
     </li>`);
@@ -505,7 +616,7 @@ function renderRoute() {
 function rangeText(stops) {
   const nums = stops.filter((s) => !s.isReturn).map((s) => s.no);
   const ret = stops.some((s) => s.isReturn) ? ' + 학원' : '';
-  if (!nums.length) return isUp() ? '학원 도착' : '학원 복귀';
+  if (!nums.length) return stops.some((s) => s.isReturn) && stops.find((s) => s.isReturn).names[0] === '학원 도착' ? '학원 도착' : '학원 복귀';
   return (nums.length === 1 ? `${nums[0]}번` : `${nums[0]}~${nums[nums.length - 1]}번`) + ret;
 }
 
@@ -531,6 +642,16 @@ function bind() {
     saveLocal();
     updateCounts();
   });
+  $('#studentList').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-mix]');
+    if (!b) return;
+    const m = b.dataset.mix;
+    const k = b.dataset.key;
+    S.checks[m].has(k) ? S.checks[m].delete(k) : S.checks[m].add(k);
+    S.dirty[m] = true;
+    saveLocal();
+    renderStudents();
+  });
   $('#search').addEventListener('input', (e) => { S.search = e.target.value; renderStudents(); });
   bindAddressEditor();
   bindNewStudent();
@@ -539,7 +660,11 @@ function bind() {
     S.students.filter((s) => !S.search || s.name.includes(S.search)).forEach((s) => checked().add(keyOf(s)));
     S.dirty[mode()] = true; saveLocal(); renderStudents();
   });
-  $('#btnNone').addEventListener('click', () => { checked().clear(); S.dirty[mode()] = true; saveLocal(); renderStudents(); });
+  $('#btnNone').addEventListener('click', () => {
+    const ms = isMix() ? MODES : [mode()];
+    ms.forEach((m) => { S.checks[m].clear(); S.dirty[m] = true; });
+    saveLocal(); renderStudents();
+  });
   $('#btnReload').addEventListener('click', () => {
     if (S.settings.sort === 'near') refreshHere(true).then(renderStudents);
     loadStudents();
@@ -548,7 +673,10 @@ function bind() {
 
   $('#btnSave').addEventListener('click', async () => {
     busy('저장 중…');
-    try { await saveBoarding(); toast(`${L()} 체크를 저장했어요 (${checked().size}명).`); } catch (e) { toast(e.message, { ms: 6000 }); } finally { busy(); }
+    try {
+      await saveBoarding();
+      toast(isMix() ? `하원 ${S.checks.down.size}명 · 등원 ${S.checks.up.size}명 체크를 저장했어요.` : `${L()} 체크를 저장했어요 (${checked().size}명).`);
+    } catch (e) { toast(e.message, { ms: 6000 }); } finally { busy(); }
   });
   $('#btnMake').addEventListener('click', () => makeRoute().catch((e) => { busy(); toast(e.message, { ms: 6000 }); }));
   $('#btnRemake').addEventListener('click', () => makeRoute().catch((e) => { busy(); toast(e.message, { ms: 6000 }); }));
@@ -595,6 +723,7 @@ function bind() {
     const st = S.settings;
     f.app.value = st.app; f.via.value = String(st.via);
     f.academyAddr.value = st.academy ? st.academy.addr : ''; f.returnToAcademy.checked = !!st.returnToAcademy;
+    f.capacity.value = st.capacity ? String(st.capacity) : '';
     academyDraft = st.academy; showAcademy(); syncNaver();
     dlg.showModal();
   };
@@ -621,6 +750,7 @@ function bind() {
       app: f.app.value, via: Number(f.via.value),
       academy: f.academyAddr.value.trim() ? academyDraft : null,
       returnToAcademy: f.returnToAcademy.checked,
+      capacity: Math.max(0, Math.floor(Number(f.capacity.value) || 0)),
     };
     if (f.returnToAcademy.checked && !S.settings.academy) toast('학원 복귀를 쓰려면 학원 주소를 [찾기]로 확인해 주세요.');
     saveLocal();
@@ -642,27 +772,47 @@ function bindAddressEditor() {
   const say = (t) => { result.hidden = !t; result.textContent = t || ''; };
   const fieldName = (m) => (m === 'up' ? '등원지' : '목적지');
 
+  // 함께 모드에서는 바꿀 주소(하원 목적지 / 등원지)를 창 안에서 고름
+  const which = $('#addrWhich');
+  which.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-which]');
+    if (!b || !editing) return;
+    editMode = b.dataset.which;
+    fill();
+  });
+
   $('#studentList').addEventListener('click', (e) => {
     const b = e.target.closest('[data-edit]');
     if (!b) return;
     editing = S.students.find((x) => keyOf(x) === b.dataset.edit);
     if (!editing) return;
     found = null;
-    editMode = mode();
+    if (isMix()) {
+      const k = keyOf(editing);
+      editMode = S.checks.up.has(k) && !S.checks.down.has(k) ? 'up' : 'down';
+    } else {
+      editMode = mode();
+    }
+    which.hidden = !isMix();
+    fill();
+    dlg.showModal();
+    form.addr.focus();
+  });
+
+  function fill() {
+    which.querySelectorAll('[data-which]').forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.which === editMode)));
     const o = overrideOf(editing, editMode);
     const lines = editMode === 'up'
       ? [`시트 등원지: ${editing.upDest || '(없음 — 목적지로 태워요)'}`, `목적지(집): ${editing.dest || '(없음)'}`]
       : [`시트 목적지: ${editing.dest || '(없음)'}`];
-    if (o) lines.push(`오늘만 ${L()} 주소: ${o.dest}`);
+    if (o) lines.push(`오늘만 ${LABEL[editMode]} 주소: ${o.dest}`);
     $('#addrTitle').textContent = editing.name;
     $('#addrOrig').textContent = lines.join('\n');
     $('#addrLabel').textContent = editMode === 'up' ? '등원 때 태울 곳 바꾸기' : '하원 목적지 주소 바꾸기';
     form.addr.value = o ? o.dest : '';
     $('#btnAddrReset').hidden = !o;
     say('');
-    dlg.showModal();
-    form.addr.focus();
-  });
+  }
 
   // [주소 확인] 또는 키보드 Enter → 주소 검색 → 확인창
   form.addEventListener('submit', async (e) => {
@@ -871,6 +1021,7 @@ function bindNewStudent() {
     form.reset();
     form.boarded.checked = true;
     $('#newTitle').textContent = S.settings.sheet ? `${S.settings.sheet} 학생 추가` : '학생 추가';
+    $('#newBoardLabel').textContent = LABEL[addrM()];
     say('');
     dlg.showModal();
     form.name.focus();
@@ -891,7 +1042,7 @@ function bindNewStudent() {
     const upDest = form.upDest.value.trim();
     if (!name) { say('이름을 입력하세요.'); form.name.focus(); return; }
     if (!dest) { say('하원 목적지(집) 주소를 입력하세요.'); form.dest.focus(); return; }
-    const m = mode();
+    const m = addrM();
     btn.disabled = true;
     btn.textContent = '주소 찾는 중…';
     say('');

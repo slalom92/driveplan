@@ -35,6 +35,26 @@ button { cursor: pointer; }
 /* 등원 모드: 초록색으로 한눈에 구분 */
 body[data-mode="up"] { --bus: #57d68d; }
 body[data-mode="up"] .stu input, body[data-mode="up"] #formNew .check input { accent-color: #1f9d55; }
+body[data-mode="mix"] { --bus: #7cb8ff; }
+body[data-mode="mix"] #formNew .check input { accent-color: #b98a00; }
+
+/* 함께 모드: 학생마다 [하원] [등원] 선택 */
+.stu.mixrow { padding-left: 14px; }
+.stu.mixrow .who { flex: 1; min-width: 0; display: grid; padding: 10px 0; }
+.stu.mixrow.on-down { border-color: #ffc400; }
+.stu.mixrow.on-up { border-color: #57d68d; }
+.stu.mixrow.on-down.on-up { border-color: var(--danger); }
+.mix-btns { display: flex; gap: 6px; padding: 0 8px; }
+.mix-btns button { min-width: 52px; min-height: 44px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); font-weight: 800; font-size: 15px; color: var(--sub); }
+.mix-btns [data-mix="down"][aria-pressed="true"] { background: #ffc400; border-color: #ffc400; color: #1d1a12; }
+.mix-btns [data-mix="up"][aria-pressed="true"] { background: #57d68d; border-color: #57d68d; color: #10301d; }
+.stop .info i.k { font-style: normal; font-size: 12px; font-weight: 800; padding: 0 5px; border-radius: 5px; margin: 0 4px 0 2px; vertical-align: 2px; }
+.stop .info i.k.down { background: #ffc400; color: #1d1a12; }
+.stop .info i.k.up { background: #57d68d; color: #10301d; }
+.warn-tag { background: color-mix(in srgb, var(--danger) 20%, var(--card)) !important; color: var(--danger); }
+.which { display: flex; gap: 6px; }
+.which button { flex: 1; min-height: 40px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); font-weight: 800; color: var(--sub); }
+.which [aria-pressed="true"] { background: var(--bus-ink); border-color: var(--bus-ink); color: #fff; }
 
 /* 헤더 · 탭 */
 .top {
@@ -46,7 +66,7 @@ body[data-mode="up"] .stu input, body[data-mode="up"] #formNew .check input { ac
 .top h1 { font-size: 20px; margin: 0; letter-spacing: -0.02em; }
 .today { font-weight: 600; opacity: .75; margin-right: auto; }
 .mode-switch { display: inline-flex; padding: 3px; border-radius: 99px; background: rgba(0,0,0,.12); flex: none; }
-.mode-switch button { border: 0; background: none; border-radius: 99px; padding: 6px 14px; font-size: 17px; font-weight: 900; color: rgba(29,26,18,.55); min-height: 38px; }
+.mode-switch button { border: 0; background: none; border-radius: 99px; padding: 6px 12px; font-size: 16px; font-weight: 900; color: rgba(29,26,18,.55); min-height: 38px; }
 .mode-switch button[aria-checked="true"] { background: var(--bus-ink); color: var(--bus); box-shadow: 0 1px 3px rgba(0,0,0,.25); }
 .branch {
   margin-left: 2px; padding: 6px 30px 6px 12px; border: 0; border-radius: 99px;

@@ -48,3 +48,53 @@ console.log(u); console.log(androidIntent(u, 'com.nhn.android.nmap'));
 assert.throws(() => naverNavUrl(Array(7).fill({ lat: 1, lng: 1, label: 'x' }), 'a'));
 console.log('haversine 서울시청-강남역 km', (haversine({ lat: 37.5665, lng: 126.978 }, { lat: 37.4979, lng: 127.0276 }) / 1000).toFixed(2));
 console.log('모든 테스트 통과');
+
+// ───── 승차·하차가 섞인 경로 + 차량 정원 ─────
+{
+  const { solveOrder: solve, maxLoad, _heuristic } = await import('../src/route.js');
+  function bruteCap(M, S, start, end, cap) {
+    let best = Infinity;
+    const perm = (a, l) => {
+      if (l === a.length) {
+        if (maxLoad(a, cap) > cap.max) return;
+        const c = pathCost(M, [start, ...a, ...(end != null ? [end] : [])]);
+        if (c < best) best = c;
+        return;
+      }
+      for (let i = l; i < a.length; i++) { [a[l], a[i]] = [a[i], a[l]]; perm(a, l + 1); [a[l], a[i]] = [a[i], a[l]]; }
+    };
+    perm(S.slice(), 0);
+    return best;
+  }
+  let feasibleCases = 0;
+  for (let t = 0; t < 60; t++) {
+    const n = 3 + (t % 5);
+    const P = pts(n + 2);
+    const M = buildMatrix(P, null);
+    const S = Array.from({ length: n }, (_, i) => i + 1);
+    const delta = {};
+    let drops = 0;
+    S.forEach((i) => { const d = rnd() < 0.5 ? -1 : 1; delta[i] = d; if (d < 0) drops++; });
+    const cap = { load0: drops, delta, max: drops + (t % 3) };   // 여유 좌석 0~2
+    const ord = solve(M, S, 0, n + 1, cap);
+    const best = bruteCap(M, S, 0, n + 1, cap);
+    if (best === Infinity) { assert.equal(ord, null); continue; }
+    feasibleCases++;
+    assert.ok(maxLoad(ord, cap) <= cap.max, '정원 초과');
+    assert.ok(Math.abs(pathCost(M, [0, ...ord, n + 1]) - best) < 1e-6, '정원 포함 최적 아님 t=' + t);
+  }
+  // 정원이 넉넉하면 제약 없는 해와 같아야 함
+  { const P = pts(8); const M = buildMatrix(P, null); const S = [1, 2, 3, 4, 5, 6];
+    const a = solve(M, S, 0, 7); const b = solve(M, S, 0, 7, { load0: 3, delta: { 1: -1, 2: -1, 3: -1, 4: 1, 5: 1, 6: 1 }, max: 99 });
+    assert.equal(pathCost(M, [0, ...a, 7]), pathCost(M, [0, ...b, 7])); }
+  // 출발할 때부터 정원 초과 → null
+  assert.equal(solve(buildMatrix(pts(3), null), [1], 0, 2, { load0: 5, delta: { 1: -1 }, max: 4 }), null);
+  // 14곳 이상(휴리스틱)에서도 정원을 지킴: 내릴 7명 태우고 출발, 정원 8 → 태울 7명을 먼저 태우면 안 됨
+  { const P = pts(16); const M = buildMatrix(P, null); const S = Array.from({ length: 14 }, (_, i) => i + 1);
+    const delta = {}; S.forEach((i) => { delta[i] = i <= 7 ? -1 : 1; });
+    const cap = { load0: 7, delta, max: 8 };
+    const ord = solve(M, S, 0, 15, cap);
+    assert.ok(ord && maxLoad(ord, cap) <= 8, '휴리스틱 정원 위반');
+    console.log('14곳 휴리스틱 최대 탑승', maxLoad(ord, cap), '/ 정원 8'); }
+  console.log(`정원 제약 검증 통과 (가능한 경우 ${feasibleCases}건 최적, 불가능한 경우 null)`);
+}

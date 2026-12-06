@@ -37,19 +37,51 @@ export function pathCost(M, path) {
  * start에서 출발해 stops를 모두 들르는 가장 짧은 순서.
  * end가 있으면 마지막에 end로 이동(예: 학원 복귀)하는 비용까지 포함해 계산.
  * 13곳 이하는 정확한 해(Held-Karp), 그 이상은 휴리스틱(최근접 + 2-opt + Or-opt).
+ *
+ * cap(선택): 차량 정원 제약 { load0: 출발 때 타고 있는 인원, delta: {지점번호: 인원 변화(+태움 −내림)}, max: 정원 }
+ *   → 어느 시점에도 탑승 인원이 정원을 넘지 않는 순서만 고름. 그런 순서가 없으면 null.
  */
-export function solveOrder(M, stops, start = 0, end = null) {
-  if (stops.length <= 1) return stops.slice();
-  if (stops.length <= 13) return heldKarp(M, stops, start, end);
-  return heuristic(M, stops, start, end);
+export function solveOrder(M, stops, start = 0, end = null, cap = null) {
+  if (cap && !(cap.max > 0)) cap = null;
+  if (stops.length <= 1) {
+    if (cap && maxLoad(stops, cap) > cap.max) return null;
+    return stops.slice();
+  }
+  if (stops.length <= 13) return heldKarp(M, stops, start, end, cap);
+  return heuristic(M, stops, start, end, cap);
 }
 
-function heldKarp(M, S, start, end) {
+/** 이 순서로 돌 때 가장 많이 타고 있는 인원 */
+export function maxLoad(order, cap) {
+  let load = cap.load0;
+  let peak = load;
+  for (const i of order) { load += cap.delta[i] || 0; peak = Math.max(peak, load); }
+  return peak;
+}
+
+function heldKarp(M, S, start, end, cap) {
   const k = S.length;
   const FULL = (1 << k) - 1;
   const dp = new Float64Array((FULL + 1) * k).fill(Infinity);
   const par = new Int8Array((FULL + 1) * k).fill(-1);
-  for (let j = 0; j < k; j++) dp[(1 << j) * k + j] = M[start][S[j]];
+
+  // 방문한 집합(mask)만 알면 그때의 탑승 인원이 정해짐 → 정원을 넘는 집합은 막음
+  let ok = null;
+  if (cap) {
+    if (cap.load0 > cap.max) return null;
+    const load = new Int16Array(FULL + 1);
+    ok = new Uint8Array(FULL + 1);
+    load[0] = cap.load0;
+    ok[0] = 1;
+    for (let mask = 1; mask <= FULL; mask++) {
+      const low = mask & -mask;
+      const j = 31 - Math.clz32(low);
+      load[mask] = load[mask ^ low] + (cap.delta[S[j]] || 0);
+      ok[mask] = load[mask] <= cap.max ? 1 : 0;
+    }
+  }
+
+  for (let j = 0; j < k; j++) if (!ok || ok[1 << j]) dp[(1 << j) * k + j] = M[start][S[j]];
 
   for (let mask = 1; mask <= FULL; mask++) {
     for (let j = 0; j < k; j++) {
@@ -59,6 +91,7 @@ function heldKarp(M, S, start, end) {
       for (let n = 0; n < k; n++) {
         if (mask & (1 << n)) continue;
         const nm = mask | (1 << n);
+        if (ok && !ok[nm]) continue;
         const v = cur + M[S[j]][S[n]];
         if (v < dp[nm * k + n]) {
           dp[nm * k + n] = v;
@@ -74,6 +107,7 @@ function heldKarp(M, S, start, end) {
     const v = dp[FULL * k + j] + (end != null ? M[S[j]][end] : 0);
     if (v < best) { best = v; last = j; }
   }
+  if (last < 0) return null;
   const order = [];
   let mask = FULL;
   let j = last;
@@ -86,9 +120,11 @@ function heldKarp(M, S, start, end) {
   return order.reverse();
 }
 
-function heuristic(M, S, start, end) {
+function heuristic(M, S, start, end, cap) {
   const tail = end != null ? [end] : [];
-  const cost = (ord) => pathCost(M, [start, ...ord, ...tail]);
+  // 정원을 넘는 순서는 큰 벌점을 줘서 피함
+  const over = (ord) => (cap ? Math.max(0, maxLoad(ord, cap) - cap.max) : 0);
+  const cost = (ord) => pathCost(M, [start, ...ord, ...tail]) + over(ord) * 1e7;
   const firsts = S.slice().sort((a, b) => M[start][a] - M[start][b]).slice(0, Math.min(S.length, 8));
   let best = null;
   let bestC = Infinity;
@@ -97,7 +133,7 @@ function heuristic(M, S, start, end) {
     const c = cost(ord);
     if (c < bestC) { bestC = c; best = ord; }
   }
-  return best;
+  return cap && over(best) > 0 ? null : best;
 }
 
 function nearestNeighbor(M, S, first) {
@@ -148,13 +184,21 @@ function improve(start, cost) {
   return cur;
 }
 
-/** 같은 위치(형제, 같은 건물)는 한 정차지로 합침 */
+/**
+ * 같은 위치(형제, 같은 건물)는 한 정차지로 합침
+ * 학생에 kind('up' 태움 / 'down' 내림)가 있으면 정차지마다 people과 delta(인원 변화)도 만듦
+ */
 export function groupStops(students) {
   const map = new Map();
   for (const s of students) {
     const key = `${s.lat.toFixed(5)},${s.lng.toFixed(5)}`;
-    if (!map.has(key)) map.set(key, { id: key, lat: s.lat, lng: s.lng, dest: s.dest, names: [] });
-    map.get(key).names.push(s.name);
+    if (!map.has(key)) map.set(key, { id: key, lat: s.lat, lng: s.lng, dest: s.dest, names: [], people: [], delta: 0 });
+    const g = map.get(key);
+    g.names.push(s.name);
+    if (s.kind) {
+      g.people.push({ name: s.name, kind: s.kind });
+      g.delta += s.kind === 'up' ? 1 : -1;
+    }
   }
   return [...map.values()];
 }
