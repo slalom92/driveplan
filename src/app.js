@@ -142,7 +142,8 @@ async function api(action, payload = {}, retried = false) {
     const headers = { 'content-type': 'application/json' };
     const pw = store.get('hawon.pw', '');
     if (pw) headers['x-app-password'] = pw;
-    const res = await fetch('/api/sheet', { method: 'POST', headers, body: JSON.stringify({ action, ...payload }), signal: ctrl.signal });
+    // near: 주소를 찾을 때 이 근처(학원 → 현재 위치)를 먼저 찾도록 서버에 알려줌
+    const res = await fetch('/api/sheet', { method: 'POST', headers, body: JSON.stringify({ action, near: nearPoint(), ...payload }), signal: ctrl.signal });
     let data;
     try { data = await res.json(); } catch {
       throw new Error(res.status === 404
@@ -193,6 +194,57 @@ function askPassword(wrong) {
   dlg.showModal();
   form.pw.focus();
   return pwAsk;
+}
+
+/** 주소 검색 기준 위치: 학원 주소 → 최근 현재 위치 */
+function nearPoint() {
+  const a = S.settings.academy;
+  if (a && a.lat) return { lat: a.lat, lng: a.lng };
+  if (here) return { lat: here.lat, lng: here.lng };
+  return null;
+}
+
+/**
+ * 주소·장소 이름으로 위치 찾기. 후보가 여러 곳이면 고르는 창을 띄움
+ * → { dest(시트에 저장할 주소), lat, lng } | { none: true, hint } | null(취소)
+ */
+async function findPlace(q) {
+  let data;
+  try {
+    data = await api('search', { q });
+  } catch (err) {
+    if (!oldApi(err)) throw err;
+    // 예전 Apps Script: 후보 목록 없이 좌표 하나만
+    const { point } = await api('geocode', { q });
+    return point ? { dest: q, lat: point.lat, lng: point.lng } : { none: true };
+  }
+  const list = data.results || [];
+  const hint = data.engine === 'google'
+    ? 'Apps Script에 카카오 REST 키(KAKAO_REST_KEY)가 없어서 아파트·건물 이름으로는 잘 못 찾아요. 도로명주소로 입력해 보세요.'
+    : '도로명주소(시·구·도로명·건물번호)나 정확한 단지 이름으로 입력해 보세요. 예: 동탄 호반베르디움 6차';
+  if (!list.length) return { none: true, hint };
+  const pick = (r) => ({ dest: r.dest, lat: r.lat, lng: r.lng });
+  if (list.length === 1 || list[0].src === 'address') return pick(list[0]);
+  const i = await choosePlace(q, list, data.near);
+  return i == null ? null : pick(list[i]);
+}
+
+function choosePlace(q, list, near) {
+  const dlg = $('#dlgPick');
+  $('#pickHint').textContent = `"${q}" 검색 결과예요.${near ? ' 학원(또는 현재 위치)에서 가까운 곳이 위에 있어요.' : ''}`;
+  const km = (m) => (m == null ? '' : `<span class="km">${m < 1000 ? `${m}m` : `${(m / 1000).toFixed(1)}km`}</span>`);
+  $('#pickList').innerHTML = list.map((r, i) => `<li><button value="${i}">
+      <b>${esc(r.label || r.address)}${km(r.distance)}</b>
+      ${r.label ? `<small>${esc(r.address)}</small>` : ''}
+    </button></li>`).join('');
+  dlg.returnValue = '';
+  return new Promise((resolve) => {
+    dlg.addEventListener('close', () => {
+      const v = dlg.returnValue;
+      resolve(/^\d+$/.test(v) ? Number(v) : null);
+    }, { once: true });
+    dlg.showModal();
+  });
 }
 
 function getPosition() {
@@ -779,9 +831,11 @@ function bind() {
     const q = f.academyAddr.value.trim();
     if (!q) return;
     try {
-      const { point } = await api('geocode', { q });
-      if (!point) { toast('주소를 찾지 못했어요. 도로명주소로 입력해 보세요.'); return; }
-      academyDraft = { addr: q, lat: point.lat, lng: point.lng };
+      const p = await findPlace(q);
+      if (!p) return;
+      if (p.none) { toast(`주소를 찾지 못했어요. ${p.hint || ''}`, { ms: 7000 }); return; }
+      academyDraft = { addr: p.dest, lat: p.lat, lng: p.lng };
+      f.academyAddr.value = p.dest;
       showAcademy();
     } catch (e) { toast(e.message, { ms: 6000 }); }
   });
@@ -867,9 +921,10 @@ function bindAddressEditor() {
     applyBtn.disabled = true;
     applyBtn.textContent = '찾는 중…';
     try {
-      const { point } = await api('geocode', { q });
-      if (!point) { say('주소를 찾지 못했어요. 시·구·도로명·건물번호로 입력해 보세요.'); return; }
-      found = { dest: q, lat: point.lat, lng: point.lng };
+      const p = await findPlace(q);
+      if (!p) return;                            // 후보 고르기를 취소 → 다시 입력
+      if (p.none) { say(`"${q}"(으)로 찾지 못했어요. ${p.hint || ''}`); return; }
+      found = p;
       dlg.close();
       const fn = fieldName(editMode);
       const now = editMode === 'up' ? (editing.upDest || '(없음)') : (editing.dest || '(없음)');
@@ -1092,17 +1147,19 @@ function bindNewStudent() {
     btn.textContent = '주소 찾는 중…';
     say('');
     try {
-      const { point } = await api('geocode', { q: dest });
-      if (!point) { say('목적지 주소를 찾지 못했어요. 시·구·도로명·건물번호로 입력해 보세요.'); form.dest.focus(); return; }
+      const point = await findPlace(dest);
+      if (!point) return;
+      if (point.none) { say(`목적지 "${dest}"(을)를 찾지 못했어요. ${point.hint || ''}`); form.dest.focus(); return; }
       let up = null;
       if (upDest) {
-        up = (await api('geocode', { q: upDest })).point;
-        if (!up) { say('등원지 주소를 찾지 못했어요. 비워 두면 목적지(집)에서 태워요.'); form.upDest.focus(); return; }
+        up = await findPlace(upDest);
+        if (!up) return;
+        if (up.none) { say(`등원지 "${upDest}"(을)를 찾지 못했어요. 비워 두면 목적지(집)에서 태워요. ${up.hint || ''}`); form.upDest.focus(); return; }
       }
       btn.textContent = '저장 중…';
       const payload = {
-        sheet: S.settings.sheet, mode: m, name, dest, lat: point.lat, lng: point.lng,
-        upDest, upLat: up && up.lat, upLng: up && up.lng, boarded: form.boarded.checked,
+        sheet: S.settings.sheet, mode: m, name, dest: point.dest, lat: point.lat, lng: point.lng,
+        upDest: up ? up.dest : '', upLat: up && up.lat, upLng: up && up.lng, boarded: form.boarded.checked,
       };
       let res = await api('addStudent', payload);
       if (res.duplicate) {

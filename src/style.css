@@ -52,6 +52,13 @@ body[data-mode="mix"] #formNew .check input { accent-color: #b98a00; }
 .stop .info i.k.down { background: #ffc400; color: #1d1a12; }
 .stop .info i.k.up { background: #57d68d; color: #10301d; }
 .warn-tag { background: color-mix(in srgb, var(--danger) 20%, var(--card)) !important; color: var(--danger); }
+.pick-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; max-height: 55vh; overflow: auto; }
+.pick-list button { width: 100%; text-align: left; display: grid; gap: 2px; padding: 12px 14px; border-radius: 12px; border: 2px solid var(--line); background: var(--card); }
+.pick-list button:hover, .pick-list button:focus-visible { border-color: var(--bus); }
+.pick-list b { font-size: 16px; }
+.pick-list small { color: var(--sub); font-size: 14px; }
+.pick-list .km { color: var(--ok); font-weight: 800; margin-left: 6px; font-size: 13px; }
+#pickHint { margin: 0; }
 .which { display: flex; gap: 6px; }
 .which button { flex: 1; min-height: 40px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); font-weight: 800; color: var(--sub); }
 .which [aria-pressed="true"] { background: var(--bus-ink); border-color: var(--bus-ink); color: #fff; }
@@ -182,8 +189,8 @@ fieldset > * { min-width: 0; }
 .hint { color: var(--sub); font-size: 13px; }
 .dlg-actions { display: flex; gap: 8px; }
 .dlg-col { display: grid; gap: 8px; }
-#formAddr, #formNew, #formPw, #dlgConfirm form, #dlgDelete form { padding: 20px; display: grid; gap: 12px; }
-#formAddr h2, #formNew h2, #formPw h2, #dlgConfirm h2, #dlgDelete h2 { margin: 0; font-size: 20px; }
+#formAddr, #formNew, #formPw, #formPick, #dlgConfirm form, #dlgDelete form { padding: 20px; display: grid; gap: 12px; }
+#formAddr h2, #formNew h2, #formPw h2, #formPick h2, #dlgConfirm h2, #dlgDelete h2 { margin: 0; font-size: 20px; }
 #formAddr label, #formNew label { display: grid; gap: 6px; font-weight: 700; font-size: 15px; }
 #formAddr input, #formPw input, #formNew input:not([type=checkbox]) { padding: 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--bg); min-width: 0; }
 #formNew .check { display: flex; align-items: center; gap: 8px; font-weight: 600; }

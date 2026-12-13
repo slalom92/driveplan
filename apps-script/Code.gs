@@ -51,6 +51,7 @@ function doPost(e) {
   }
   try {
     checkToken_(body.token);
+    setNear_(body.near);                  // 주소 검색 때 이 근처를 먼저 찾음
     let result;
     switch (body.action) {
       case 'list':    result = listStudents_(body.sheet); break;
@@ -59,6 +60,7 @@ function doPost(e) {
       case 'addStudent': result = addStudent_(body); break;
       case 'deleteStudent': result = deleteStudent_(body); break;
       case 'geocode': result = { point: geocode_(String(body.q || '')) }; break;
+      case 'search':  result = searchAction_(body.q); break;
       case 'matrix':  result = roadMatrix_(body.points); break;
       default: throw new Error('알 수 없는 요청입니다: ' + body.action);
     }
@@ -85,6 +87,7 @@ function setup() {
 /** 편집기에서 주소 검색이 되는지 시험할 때 사용 */
 function testGeocode() {
   Logger.log(JSON.stringify(geocode_('서울특별시 중구 세종대로 110')));
+  Logger.log(JSON.stringify(searchPlaces_('호반베르디움6차', false)));
   Logger.log(JSON.stringify(WARNINGS_));
 }
 
@@ -438,66 +441,165 @@ function deleteStudent_(p) {
   }
 }
 
-/* ───────────────────────── 주소 → 좌표 ───────────────────────── */
+/* ───────────────────────── 주소·장소 검색 ───────────────────────── */
+/*
+ * 찾는 순서
+ *  1) 카카오 주소 검색 — 도로명/지번 주소. 뒤에 붙은 동·호수는 하나씩 떼어내며 다시 찾음
+ *  2) 카카오 장소(키워드) 검색 — 아파트·학교·건물 이름 ("호반베르디움6차", "OO초등학교")
+ *     · 웹앱이 보낸 기준 위치(학원 또는 현재 위치)가 있으면 그 주변 20km 안을 먼저 찾음
+ *       → 같은 이름의 단지가 전국에 여러 곳이어도 가까운 곳이 먼저 나옴
+ *     · 띄어쓰기를 바꿔 다시 찾음: "호반베르디움6차" ↔ "호반베르디움 6차", 끝에 "아파트" 붙이기
+ *  3) 카카오 키가 없거나 그래도 못 찾으면 구글 지오코더 (아파트·건물 이름은 잘 못 찾음)
+ */
 
+let NEAR_ = null;   // 요청마다 웹앱이 보내는 기준 위치 {lat, lng}
+function setNear_(n) {
+  NEAR_ = n && isFinite(Number(n.lat)) && isFinite(Number(n.lng)) && Number(n.lat) ? { lat: Number(n.lat), lng: Number(n.lng) } : null;
+}
+
+/** 첫 번째(가장 그럴듯한) 결과의 좌표 */
 function geocode_(q) {
+  const r = searchPlaces_(q, true);
+  return r.length ? { lat: r[0].lat, lng: r[0].lng } : null;
+}
+
+/** 웹앱의 [주소 확인]: 후보 여러 개를 돌려주고 사람이 고름 */
+function searchAction_(q) {
   q = String(q || '').trim();
-  if (!q) return null;
-  const key = prop_('KAKAO_REST_KEY');
-  if (key) {
-    const p = kakaoGeocode_(q, key);
-    if (p) return p;
-  }
-  return googleGeocode_(q);
+  if (!q) throw new Error('검색어를 입력하세요.');
+  const results = searchPlaces_(q, false);
+  return { results: results, engine: prop_('KAKAO_REST_KEY') ? 'kakao' : 'google', near: !!NEAR_ };
 }
 
 /** "OO아파트 101동 1203호"처럼 상세주소가 붙어 있으면 뒤에서부터 떼어내며 재시도 */
 function addressCandidates_(q) {
   const parts = q.replace(/[(),]/g, ' ').split(/\s+/).filter(String);
   const out = [];
-  for (let n = parts.length; n >= Math.max(2, parts.length - 3); n--) {
+  for (let n = parts.length; n >= Math.max(1, parts.length - 3); n--) {
     const c = parts.slice(0, n).join(' ');
     if (out.indexOf(c) < 0) out.push(c);
   }
   return out.length ? out : [q];
 }
 
-function kakaoGeocode_(q, key) {
-  const cands = addressCandidates_(q);
-  for (let i = 0; i < cands.length; i++) {
-    const p = kakaoSearch_('address', cands[i], key);
-    if (p) return p;
-  }
-  for (let i = 0; i < cands.length; i++) {
-    const p = kakaoSearch_('keyword', cands[i], key);
-    if (p) return p;
-  }
-  return null;
+/** 끝에 붙은 동·호·층 떼기: "호반베르디움6차 101동 1203호" → "호반베르디움6차" */
+function stripUnit_(q) {
+  const parts = q.replace(/[(),]/g, ' ').split(/\s+/).filter(String);
+  while (parts.length > 1 && /^([A-Za-z]|\d+[A-Za-z]?|[가-힣]?\d+)(동|호|층)$|^\d+-\d+$/.test(parts[parts.length - 1])) parts.pop();
+  return parts.join(' ');
 }
 
-function kakaoSearch_(type, q, key) {
-  const url = 'https://dapi.kakao.com/v2/local/search/' + type + '.json?size=1&query=' + encodeURIComponent(q);
-  const res = UrlFetchApp.fetch(url, { headers: { Authorization: 'KakaoAK ' + key }, muteHttpExceptions: true });
+/** 띄어쓰기 변형: "호반베르디움6차" → "호반베르디움 6차", 붙여쓰기, "… 아파트" */
+function queryVariants_(q) {
+  const out = [];
+  const add = function (v) { v = String(v).replace(/\s+/g, ' ').trim(); if (v && out.indexOf(v) < 0) out.push(v); };
+  add(q);
+  add(q.replace(/([가-힣a-zA-Z])(\d)/g, '$1 $2'));
+  add(q.replace(/\s+/g, ''));
+  if (!/아파트|apt|APT|단지/.test(q) && /(차|단지|마을|타운|빌|힐스|파크|팰리스|캐슬|자이|푸르지오|래미안|아이파크|힐스테이트|베르디움|더샵|e편한세상|롯데캐슬)/i.test(q)) add(q + ' 아파트');
+  return out;
+}
+
+function distM_(a, b) {
+  const R = 6371000, t = Math.PI / 180;
+  const dLat = (b.lat - a.lat) * t, dLng = (b.lng - a.lng) * t;
+  const h = Math.pow(Math.sin(dLat / 2), 2) + Math.cos(a.lat * t) * Math.cos(b.lat * t) * Math.pow(Math.sin(dLng / 2), 2);
+  return Math.round(2 * R * Math.asin(Math.sqrt(h)));
+}
+
+/**
+ * 후보 목록 [{label, address, dest, lat, lng, src, distance}]
+ * firstOnly: 좌표 하나만 필요할 때(시트 주소 변환) 찾자마자 멈춤
+ */
+function searchPlaces_(q, firstOnly) {
+  q = String(q || '').trim();
+  if (!q) return [];
+  const out = [];
+  const seen = function (p) { return out.some(function (o) { return distM_(o, p) < 30; }); };
+  const push = function (p) {
+    if (!isFinite(p.lat) || !isFinite(p.lng) || seen(p)) return;
+    p.dest = p.address + (p.label && p.address.indexOf(p.label) < 0 ? ' ' + p.label : '');
+    if (NEAR_) p.distance = distM_(NEAR_, p);
+    out.push(p);
+  };
+  const enough = function (n) { return firstOnly ? out.length >= 1 : out.length >= n; };
+  const key = prop_('KAKAO_REST_KEY');
+
+  if (key) {
+    // 1) 주소
+    const cands = addressCandidates_(q).filter(function (c) { return /\d/.test(c) && /\s/.test(c); });
+    for (let i = 0; i < cands.length && !enough(1); i++) {
+      (kakaoGet_('address', { query: cands[i], size: 3 }, key) || []).forEach(function (d) {
+        const road = d.road_address;
+        push({
+          label: (road && road.building_name) || '',
+          address: road ? road.address_name : d.address_name,
+          lat: Number(d.y), lng: Number(d.x), src: 'address',
+        });
+      });
+    }
+    // 2) 장소 이름 (기준 위치 근처 먼저 → 전국)
+    if (!enough(1) || !firstOnly) {
+      const kws = [];
+      const base = stripUnit_(q);
+      [base].concat(addressCandidates_(base).slice(1, 3)).forEach(function (c) {
+        queryVariants_(c).forEach(function (v) { if (kws.indexOf(v) < 0) kws.push(v); });
+      });
+      const maxTries = firstOnly ? 6 : 10;      // 한 범위(근처/전국)마다 시도하는 검색어 수
+      const scopes = NEAR_ ? [{ x: NEAR_.lng, y: NEAR_.lat, radius: 20000 }, null] : [null];
+      for (let s = 0; s < scopes.length && !enough(firstOnly ? 1 : 6); s++) {
+        for (let i = 0; i < kws.length && i < maxTries && !enough(firstOnly ? 1 : 6); i++) {
+          const params = { query: kws[i], size: firstOnly ? 1 : 8 };
+          if (scopes[s]) Object.assign(params, scopes[s]);
+          (kakaoGet_('keyword', params, key) || []).forEach(function (d) {
+            push({
+              label: d.place_name,
+              address: d.road_address_name || d.address_name,
+              lat: Number(d.y), lng: Number(d.x), src: 'place',
+            });
+          });
+        }
+      }
+    }
+  }
+
+  // 3) 구글
+  if (!out.length) {
+    try {
+      const r = Maps.newGeocoder().setRegion('kr').setLanguage('ko').geocode(q);
+      if (r.status === 'OK') {
+        r.results.slice(0, firstOnly ? 1 : 5).forEach(function (g) {
+          push({ label: '', address: g.formatted_address.replace(/^대한민국\s*/, ''), lat: g.geometry.location.lat, lng: g.geometry.location.lng, src: 'google' });
+        });
+      }
+    } catch (err) {
+      warn_('구글 지오코더 오류: ' + err.message);
+    }
+    if (!key) warn_('카카오 REST 키(KAKAO_REST_KEY)가 없어 아파트·건물 이름으로는 잘 못 찾아요. 도로명주소로 입력하거나 키를 넣어 주세요.');
+  }
+
+  // 주소 검색 결과를 먼저, 장소는 가까운 순 (기준 위치가 있을 때)
+  if (NEAR_) {
+    out.sort(function (a, b) {
+      if ((a.src === 'address') !== (b.src === 'address')) return a.src === 'address' ? -1 : 1;
+      return 0;
+    });
+  }
+  return out.slice(0, 8);
+}
+
+/** 카카오 로컬 API (type: address | keyword). 오류면 null */
+function kakaoGet_(type, params, key) {
+  const qs = Object.keys(params).map(function (k) { return k + '=' + encodeURIComponent(params[k]); }).join('&');
+  const res = UrlFetchApp.fetch('https://dapi.kakao.com/v2/local/search/' + type + '.json?' + qs, {
+    headers: { Authorization: 'KakaoAK ' + key }, muteHttpExceptions: true,
+  });
   const code = res.getResponseCode();
   if (code !== 200) {
-    warn_('카카오 주소 검색 오류(HTTP ' + code + '). REST 키와 [카카오맵] 사용 설정을 확인하세요. 구글 지오코더로 대신 찾습니다.');
+    warn_('카카오 검색 오류(HTTP ' + code + '). REST 키와 [카카오맵] 사용 설정을 확인하세요.');
     return null;
   }
-  const doc = (JSON.parse(res.getContentText()).documents || [])[0];
-  return doc ? { lat: Number(doc.y), lng: Number(doc.x) } : null;
-}
-
-function googleGeocode_(q) {
-  try {
-    const r = Maps.newGeocoder().setRegion('kr').setLanguage('ko').geocode(q);
-    if (r.status === 'OK' && r.results.length) {
-      const loc = r.results[0].geometry.location;
-      return { lat: loc.lat, lng: loc.lng };
-    }
-  } catch (err) {
-    warn_('구글 지오코더 오류: ' + err.message);
-  }
-  return null;
+  return JSON.parse(res.getContentText()).documents || [];
 }
 
 /* ───────────────────────── 도로 기준 이동시간 ───────────────────────── */

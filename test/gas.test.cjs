@@ -26,9 +26,18 @@ const ctx = {
   SpreadsheetApp: { getActiveSpreadsheet: () => ss, openById: () => ss },
   PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => props[k] || null, setProperty: (k, v) => (props[k] = v) }) },
   UrlFetchApp: {
-    fetch: (url) => { fetches.push(url); const q = decodeURIComponent(url.split('query=')[1] || '');
-      const hit = url.includes('/address.json') && q === '서울 중구 세종대로 110';
-      return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ documents: hit ? [{ x: '126.978', y: '37.5665' }] : [] }) }; },
+    fetch: (url) => { fetches.push(url);
+      const qs = Object.fromEntries(url.split('?')[1].split('&').map((kv) => kv.split('=').map(decodeURIComponent)));
+      const q = qs.query || '';
+      let docs = [];
+      if (url.includes('/address.json') && q === '서울 중구 세종대로 110') docs = [{ x: '126.978', y: '37.5665', address_name: '서울 중구 태평로1가 31', road_address: { address_name: '서울 중구 세종대로 110', building_name: '서울특별시청' } }];
+      // 장소 검색: 띄어 쓴 "호반베르디움 6차"만 찾히고, 같은 이름 단지가 두 곳(화성·광주)
+      if (url.includes('/keyword.json') && q === '호반베르디움 6차') {
+        const hwaseong = { place_name: '동탄호반베르디움6차', road_address_name: '경기 화성시 동탄대로 100', address_name: '경기 화성시 영천동 1', x: '127.10', y: '37.20' };
+        const gwangju = { place_name: '광주호반베르디움6차', road_address_name: '광주 북구 첨단로 1', address_name: '광주 북구 1', x: '126.85', y: '35.21' };
+        docs = qs.radius ? [hwaseong] : [gwangju, hwaseong];   // 기준 위치 근처 검색이면 화성만
+      }
+      return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ documents: docs }) }; },
     fetchAll: (reqs) => reqs.map((r) => { const b = JSON.parse(r.payload);
       return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ routes: b.destinations.map(d => ({ key: d.key, result_code: 0, summary: { duration: 100 + Number(d.key) } })) }) }; }),
   },
@@ -148,3 +157,22 @@ post({ action: 'save', token: 'tok', sheet: '용인점', checked: [] });
 console.log('예전 기록 변환:', JSON.stringify(oldLog.data.map((x) => x.slice(1))));
 assert.deepEqual(oldLog.data[0].slice(0, 5), ['저장 일시', '지점', '구분', '승차 학생', '인원']);
 console.log('등원/하원 테스트 통과');
+
+// ───── 주소·장소 검색 ─────
+r = post({ action: 'search', token: 'tok', q: '호반베르디움6차' });           // 기준 위치 없음 → 전국
+assert.ok(r.ok, r.error); console.log('기준 위치 없이:', r.results.map((x) => x.label).join(', '));
+assert.equal(r.results[0].label, '광주호반베르디움6차');
+r = post({ action: 'search', token: 'tok', q: '호반베르디움6차', near: { lat: 37.2, lng: 127.07 } });   // 화성 학원 근처
+console.log('학원 근처 먼저:', r.results.map((x) => `${x.label}(${x.distance}m)`).join(', '), '| 저장될 주소:', r.results[0].dest);
+assert.equal(r.results[0].label, '동탄호반베르디움6차'); assert.equal(r.results[0].dest, '경기 화성시 동탄대로 100 동탄호반베르디움6차');
+r = post({ action: 'search', token: 'tok', q: '호반베르디움6차 101동 1203호', near: { lat: 37.2, lng: 127.07 } });   // 동·호수 붙어도
+assert.equal(r.results[0].label, '동탄호반베르디움6차');
+r = post({ action: 'search', token: 'tok', q: '서울 중구 세종대로 110' });
+assert.equal(r.results[0].src, 'address'); console.log('도로명주소:', r.results[0].dest);
+r = post({ action: 'geocode', token: 'tok', q: '호반베르디움6차', near: { lat: 37.2, lng: 127.07 } });
+assert.equal(r.point.lat, 37.2);
+// 시트에 "호반베르디움6차"만 적어도 목록을 불러올 때 학원 근처 단지로 좌표를 찾음
+const tab = makeSheet([['학원생 이름', '목적지'], ['홍길동', '호반베르디움6차']], '기산점'); order.splice(3, 0, tab);
+r = post({ action: 'list', token: 'tok', sheet: '기산점', near: { lat: 37.2, lng: 127.07 } });
+assert.equal(r.students[0].lat, 37.2); console.log('시트 이름만 적은 목적지 → 좌표:', r.students[0].lat, r.students[0].lng);
+console.log('주소 검색 테스트 통과');
