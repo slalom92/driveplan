@@ -69,7 +69,7 @@ function doPost(e) {
       case 'matrix':  result = roadMatrix_(body.points); break;
       default: throw new Error('알 수 없는 요청입니다: ' + body.action);
     }
-    return json_(Object.assign({ ok: true, warnings: WARNINGS_, apiVersion: 3 }, result));
+    return json_(Object.assign({ ok: true, warnings: WARNINGS_, apiVersion: 4 }, result));
   } catch (err) {
     return json_({ ok: false, error: String((err && err.message) || err) });
   }
@@ -363,7 +363,8 @@ function saveBoarding_(checked, sheetName, mode) {
     if (rows.length) sh.getRange(2, col, rows.length, 1).setValues(out);
 
     writeLog_(sh, mode, checked);
-    return { saved: checked.length, sheet: sh.getName(), mode: mode };
+    SpreadsheetApp.flush();                            // 응답 전에 시트에 바로 반영
+    return { saved: checked.length, sheet: sh.getName(), mode: mode, column: String(sh.getRange(1, col).getValue()).trim() };
   } finally {
     lock.releaseLock();
   }

@@ -162,7 +162,13 @@ async function api(action, payload = {}, retried = false) {
       }
       throw new Error(pw ? '비밀번호가 틀렸어요. ↻를 눌러 다시 입력하세요.' : '비밀번호가 필요해요. ↻를 눌러 입력하세요.');
     }
-    if (!data.ok) throw new Error(data.error || '알 수 없는 오류');
+    if (!data.ok) {
+      // 시트 열 이름을 '하원지'로 바꿨는데 Apps Script는 아직 예전 버전일 때
+      if (/"목적지" 열이 있어야/.test(data.error || '')) {
+        throw new Error('시트 열 이름이 바뀌었는데 Apps Script가 예전 버전이에요. Apps Script에서 배포 › 배포 관리 › ✏️ › 새 버전으로 다시 배포하세요.');
+      }
+      throw new Error(data.error || '알 수 없는 오류');
+    }
     if (data.warnings && data.warnings.length) toast(data.warnings.join('\n'), { ms: 6000 });
     return data;
   } catch (e) {
@@ -612,17 +618,16 @@ function updateCounts() {
 
 async function saveBoarding(m = mode()) {
   if (m === 'mix') {                         // 함께 모드: 하원 체크와 등원 체크를 둘 다 저장
-    await saveBoarding('down');
-    await saveBoarding('up');
-    return;
+    return [...await saveBoarding('down'), ...await saveBoarding('up')];
   }
   const set = S.checks[m];
   const list = S.students.filter((s) => set.has(keyOf(s))).map((s) => ({ row: s.row, name: s.name }));
   if (S.oldScript === 'mode' && m === 'up') throw new Error(`Apps Script가 예전 버전이라 등원 체크를 저장하지 못했어요.`);
-  await api('save', { checked: list, sheet: S.settings.sheet, mode: m });
+  const res = await api('save', { checked: list, sheet: S.settings.sheet, mode: m });
   S.dirty[m] = false;
   S.students.forEach((s) => { if (m === 'up') s.boardedUp = set.has(keyOf(s)); else s.boarded = set.has(keyOf(s)); });
   saveLocal();
+  return [{ m, n: list.length, sheet: res.sheet, column: res.column }];
 }
 
 /* ───────── 경로 만들기 ───────── */
@@ -911,8 +916,13 @@ function bind() {
   $('#btnSave').addEventListener('click', async () => {
     busy('저장 중…');
     try {
-      await saveBoarding();
-      toast(isMix() ? `하원 ${S.checks.down.size}명 · 등원 ${S.checks.up.size}명 체크를 저장했어요.` : `${L()} 체크를 저장했어요 (${checked().size}명).`);
+      const done = await saveBoarding();
+      // 어느 탭·어느 열에 저장했는지 보여 줌 (column이 없으면 예전 Apps Script)
+      const where = done.map((d) => (d.column
+        ? `${d.sheet} 탭 '${d.column}' 열 ${d.n}명 O`
+        : `${LABEL[d.m]} ${d.n}명`)).join('\n');
+      const old = done.some((d) => !d.column);
+      toast(`시트에 저장했어요.\n${where}${old ? '\n(Apps Script가 예전 버전이에요. 새 버전으로 다시 배포하세요.)' : ''}`, { ms: 5000 });
     } catch (e) { toast(e.message, { ms: 6000 }); } finally { busy(); }
   });
   $('#btnMake').addEventListener('click', () => makeRoute().catch((e) => { busy(); toast(e.message, { ms: 6000 }); }));

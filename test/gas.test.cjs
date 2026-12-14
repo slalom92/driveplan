@@ -26,7 +26,7 @@ const sheets = new Proxy({}, { get: (_, n) => ss.getSheetByName(n) });
 const props = { API_TOKEN: 'tok', KAKAO_REST_KEY: 'k' };
 let fetches = [];
 const ctx = {
-  SpreadsheetApp: { getActiveSpreadsheet: () => ss, openById: () => ss },
+  SpreadsheetApp: { getActiveSpreadsheet: () => ss, openById: () => ss, flush() {} },
   PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => props[k] || null, setProperty: (k, v) => (props[k] = v) }) },
   UrlFetchApp: {
     fetch: (url) => { fetches.push(url);
@@ -286,4 +286,14 @@ console.log('등원지 지우기 테스트 통과');
   ctx.cleanupColumns();                                  // 두 번 실행해도 그대로
   assert.equal(old.data[0].length, 10);
   console.log('열 정리 테스트 통과');
+}
+
+// 저장 응답에 탭·열 이름이 들어 있음
+{
+  const q = post({ action: 'save', token: 'tok', sheet: '정리점', mode: 'down', checked: [{ row: 2, name: '홍찬성' }] });
+  assert.ok(q.ok, q.error); assert.equal(q.sheet, '정리점'); assert.equal(q.column, '하원승차'); assert.equal(q.apiVersion, 4);
+  const sh = ss.getSheetByName('정리점'); assert.equal(sh.data[1][C(sh, '하원승차')], 'O');
+  const u = post({ action: 'save', token: 'tok', sheet: '정리점', mode: 'up', checked: [] });
+  assert.equal(u.column, '등원승차'); assert.equal(sh.data[1][C(sh, '등원승차')], 'X');
+  console.log('저장 위치 응답 테스트 통과');
 }
