@@ -37,6 +37,13 @@ const ctx = {
         const gwangju = { place_name: '광주호반베르디움6차', road_address_name: '광주 북구 첨단로 1', address_name: '광주 북구 1', x: '126.85', y: '35.21' };
         docs = qs.radius ? [hwaseong] : [gwangju, hwaseong];   // 기준 위치 근처 검색이면 화성만
       }
+      // 네이버 지역 검색: 시·군·구를 붙인 검색어면 화성 단지만, 아니면 광주가 먼저
+      if (url.includes('naverapihub') || url.includes('openapi.naver.com')) {
+        const hw = { title: '동탄<b>호반베르디움6차</b>', roadAddress: '경기 화성시 동탄대로 100', address: '', mapx: url.includes('openapi') ? '1271000000' : '127.1', mapy: url.includes('openapi') ? '372000000' : '37.2' };
+        const gj = { title: '광주<b>호반베르디움6차</b>', roadAddress: '광주 북구 첨단로 1', address: '', mapx: '126.85', mapy: '35.21' };
+        const items = q === '화성시 호반베르디움6차' ? [hw] : q === '호반베르디움6차' ? [gj, hw] : [];
+        return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ items }) };
+      }
       return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ documents: docs }) }; },
     fetchAll: (reqs) => reqs.map((r) => { const b = JSON.parse(r.payload);
       return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ routes: b.destinations.map(d => ({ key: d.key, result_code: 0, summary: { duration: 100 + Number(d.key) } })) }) }; }),
@@ -176,3 +183,21 @@ const tab = makeSheet([['학원생 이름', '목적지'], ['홍길동', '호반�
 r = post({ action: 'list', token: 'tok', sheet: '기산점', near: { lat: 37.2, lng: 127.07 } });
 assert.equal(r.students[0].lat, 37.2); console.log('시트 이름만 적은 목적지 → 좌표:', r.students[0].lat, r.students[0].lng);
 console.log('주소 검색 테스트 통과');
+
+// ───── 네이버 지역 검색만 쓸 때 (카카오 키 없음) ─────
+delete props.KAKAO_REST_KEY; props.NAVER_HUB_ID = 'id'; props.NAVER_HUB_SECRET = 'sec';
+r = post({ action: 'search', token: 'tok', q: '호반베르디움6차', near: { lat: 37.2, lng: 127.07, area: '화성시' } });
+assert.ok(r.ok, r.error); console.log('네이버(HUB):', r.engine, r.results.map((x) => `${x.label}(${x.distance}m)`).join(', '));
+assert.equal(r.engine, 'naver'); assert.equal(r.results[0].label, '동탄호반베르디움6차'); assert.equal(r.results[0].lat, 37.2);
+assert.ok(fetches.some((u) => u.includes('naverapihub') && decodeURIComponent(u).includes('화성시 호반베르디움6차')), '시·군·구를 붙여 먼저 찾아야 함');
+r = post({ action: 'search', token: 'tok', q: '호반베르디움6차', near: { lat: 37.2, lng: 127.07 } });   // 지역 이름 없어도 가까운 순 정렬
+assert.equal(r.results[0].label, '동탄호반베르디움6차');
+delete props.NAVER_HUB_ID; delete props.NAVER_HUB_SECRET; props.NAVER_CLIENT_ID = 'cid'; props.NAVER_CLIENT_SECRET = 'cs';
+r = post({ action: 'search', token: 'tok', q: '호반베르디움6차', near: { lat: 37.2, lng: 127.07, area: '화성시' } });
+console.log('네이버(개발자센터, 정수 좌표):', r.results[0].label, r.results[0].lat, r.results[0].lng);
+assert.equal(r.results[0].lat, 37.2); assert.equal(r.results[0].lng, 127.1);
+delete props.NAVER_CLIENT_ID; delete props.NAVER_CLIENT_SECRET;
+r = post({ action: 'search', token: 'tok', q: '호반베르디움6차' });
+assert.equal(r.engine, 'google'); console.log('키 없음 안내:', r.warnings[0]);
+props.KAKAO_REST_KEY = 'k';
+console.log('네이버 검색 테스트 통과');

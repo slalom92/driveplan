@@ -199,9 +199,29 @@ function askPassword(wrong) {
 /** 주소 검색 기준 위치: 학원 주소 → 최근 현재 위치 */
 function nearPoint() {
   const a = S.settings.academy;
-  if (a && a.lat) return { lat: a.lat, lng: a.lng };
+  if (a && a.lat) return { lat: a.lat, lng: a.lng, area: areaOf(a.addr) };
   if (here) return { lat: here.lat, lng: here.lng };
   return null;
+}
+/** 주소에서 시·군·구 이름 ("경기 화성시 동탄대로…" → "화성시") — 네이버 검색에 붙여서 근처를 먼저 찾음 */
+function areaOf(addr) {
+  const t = String(addr || '').split(/\s+/).find((w) => /^[가-힣]+(시|군|구)$/.test(w) && !/(특별|광역|자치)/.test(w));
+  return t || '';
+}
+
+/** 지도에서 위치 보기 링크: 내비 앱이 네이버지도면 네이버지도(휴대폰은 앱), 아니면 카카오맵 웹 */
+function mapLink(text, name, lat, lng, addr, cls = '') {
+  let href;
+  let app = false;
+  if (S.settings.app === 'naver') {
+    const q = `lat=${lat}&lng=${lng}&name=${encodeURIComponent(name)}&appname=${encodeURIComponent(location.hostname || 'hawon-route')}`;
+    if (isAndroid()) { href = androidIntent(`nmap://place?${q}`, APPS.naver.androidPackage); app = true; }
+    else if (isIOS()) { href = `nmap://place?${q}`; app = true; }
+    else href = `https://map.naver.com/p/search/${encodeURIComponent(addr || name)}`;
+  } else {
+    href = `https://map.kakao.com/link/map/${encodeURIComponent(name)},${lat},${lng}`;
+  }
+  return `<a${cls ? ` class="${cls}"` : ''} href="${esc(href)}"${app ? '' : ' target="_blank" rel="noopener"'}>${text}</a>`;
 }
 
 /**
@@ -220,7 +240,7 @@ async function findPlace(q) {
   }
   const list = data.results || [];
   const hint = data.engine === 'google'
-    ? 'Apps Script에 카카오 REST 키(KAKAO_REST_KEY)가 없어서 아파트·건물 이름으로는 잘 못 찾아요. 도로명주소로 입력해 보세요.'
+    ? 'Apps Script에 카카오나 네이버 검색 키가 없어서 아파트·건물 이름으로는 잘 못 찾아요. 도로명주소로 입력해 보세요.'
     : '도로명주소(시·구·도로명·건물번호)나 정확한 단지 이름으로 입력해 보세요. 예: 동탄 호반베르디움 6차';
   if (!list.length) return { none: true, hint };
   const pick = (r) => ({ dest: r.dest, lat: r.lat, lng: r.lng });
@@ -413,7 +433,7 @@ function renderStudents() {
     const k = keyOf(s);
     const on = set.has(k);
     const map = s.lat != null
-      ? `<a class="pin" href="https://map.kakao.com/link/map/${encodeURIComponent(s.name)},${s.lat},${s.lng}" target="_blank" rel="noopener">위치</a>`
+      ? mapLink('위치', s.name, s.lat, s.lng, s.dest, 'pin')
       : '';
     const badge = s.override
       ? '<span class="badge-today">오늘만</span>'
@@ -936,7 +956,7 @@ function bindAddressEditor() {
         <span class="hint">시트 ${fn}</span><span>${esc(now)}</span>
         <span class="hint">새 주소</span><span class="new">${esc(found.dest)}</span>
         ${editMode === 'up' ? '<span class="hint full">하원 목적지(집)는 그대로예요.</span>' : ''}
-        <a href="https://map.kakao.com/link/map/${encodeURIComponent(editing.name)},${found.lat},${found.lng}" target="_blank" rel="noopener">📍 지도에서 위치 확인</a>`;
+        ${mapLink('📍 지도에서 위치 확인', editing.name, found.lat, found.lng, found.dest)}`;
       confirmDlg.returnValue = '';
       confirmDlg.showModal();
     } catch (err) {
@@ -1180,7 +1200,7 @@ function bindNewStudent() {
       const li = document.querySelector(`[data-key="${CSS.escape(keyOf(st))}"]`);
       if (li) li.closest('.stu').scrollIntoView({ block: 'center', behavior: 'smooth' });
       const e2 = eff(st);
-      toast(`${esc(st.name)} 학생을 ${esc(S.settings.sheet || '시트')}에 추가했어요. <a href="https://map.kakao.com/link/map/${encodeURIComponent(st.name)},${e2.lat},${e2.lng}" target="_blank" rel="noopener">위치 확인</a>`, { html: true, ms: 6000 });
+      toast(`${esc(st.name)} 학생을 ${esc(S.settings.sheet || '시트')}에 추가했어요. ${mapLink('위치 확인', st.name, e2.lat, e2.lng, e2.dest)}`, { html: true, ms: 6000 });
     } catch (err) {
       say(oldApi(err) ? 'Apps Script를 새 버전으로 배포하고 웹앱도 다시 올려야 학생을 추가할 수 있어요.' : err.message);
     } finally {

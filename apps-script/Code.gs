@@ -7,6 +7,8 @@
  * 스크립트 속성(프로젝트 설정 > 스크립트 속성)
  *   API_TOKEN       : 웹앱 접근 토큰 (setup() 실행 시 자동 생성)
  *   KAKAO_REST_KEY  : (선택·권장) 카카오 REST API 키 — 주소 검색 정확도 + 도로 기준 시간
+ *   NAVER_HUB_ID / NAVER_HUB_SECRET : (선택) 네이버 클라우드 NAVER API HUB 검색 API 키 — 네이버 지역 검색으로 장소 찾기
+ *   NAVER_CLIENT_ID / NAVER_CLIENT_SECRET : (선택) 네이버 개발자센터 검색 API 키 (예전 방식, 2027-06-30까지)
  *   SPREADSHEET_ID  : (선택) 시트에 묶이지 않은 독립 스크립트로 쓸 때만
  */
 
@@ -443,18 +445,35 @@ function deleteStudent_(p) {
 
 /* ───────────────────────── 주소·장소 검색 ───────────────────────── */
 /*
- * 찾는 순서
+ * 찾는 순서 (키가 있는 것만 사용)
  *  1) 카카오 주소 검색 — 도로명/지번 주소. 뒤에 붙은 동·호수는 하나씩 떼어내며 다시 찾음
- *  2) 카카오 장소(키워드) 검색 — 아파트·학교·건물 이름 ("호반베르디움6차", "OO초등학교")
- *     · 웹앱이 보낸 기준 위치(학원 또는 현재 위치)가 있으면 그 주변 20km 안을 먼저 찾음
- *       → 같은 이름의 단지가 전국에 여러 곳이어도 가까운 곳이 먼저 나옴
+ *  2) 장소 이름 검색 — 아파트·학교·건물 이름 ("호반베르디움6차", "OO초등학교")
+ *     · 카카오 장소 검색: 기준 위치(학원 또는 현재 위치) 주변 20km 안을 먼저 찾음
+ *     · 네이버 지역 검색: 위치 지정이 안 돼서 "화성시 호반베르디움6차"처럼 학원이 있는 시·군·구 이름을 붙여 먼저 찾음
  *     · 띄어쓰기를 바꿔 다시 찾음: "호반베르디움6차" ↔ "호반베르디움 6차", 끝에 "아파트" 붙이기
- *  3) 카카오 키가 없거나 그래도 못 찾으면 구글 지오코더 (아파트·건물 이름은 잘 못 찾음)
+ *     · 결과는 기준 위치에서 가까운 순으로 정렬
+ *  3) 그래도 못 찾으면 구글 지오코더 (아파트·건물 이름은 잘 못 찾음)
  */
 
-let NEAR_ = null;   // 요청마다 웹앱이 보내는 기준 위치 {lat, lng}
+let NEAR_ = null;   // 요청마다 웹앱이 보내는 기준 위치 {lat, lng, area}
 function setNear_(n) {
-  NEAR_ = n && isFinite(Number(n.lat)) && isFinite(Number(n.lng)) && Number(n.lat) ? { lat: Number(n.lat), lng: Number(n.lng) } : null;
+  NEAR_ = n && isFinite(Number(n.lat)) && isFinite(Number(n.lng)) && Number(n.lat)
+    ? { lat: Number(n.lat), lng: Number(n.lng), area: String(n.area || '').trim() }
+    : null;
+}
+
+/** 네이버 검색 API 키: NAVER API HUB(새 방식) → 개발자센터(예전 방식) */
+function naverKeys_() {
+  const hubId = prop_('NAVER_HUB_ID'), hubSecret = prop_('NAVER_HUB_SECRET');
+  if (hubId && hubSecret) return { hub: true, id: hubId, secret: hubSecret };
+  const id = prop_('NAVER_CLIENT_ID'), secret = prop_('NAVER_CLIENT_SECRET');
+  if (id && secret) return { hub: false, id: id, secret: secret };
+  return null;
+}
+
+function engineName_() {
+  const k = !!prop_('KAKAO_REST_KEY'), n = !!naverKeys_();
+  return k && n ? 'kakao+naver' : k ? 'kakao' : n ? 'naver' : 'google';
 }
 
 /** 첫 번째(가장 그럴듯한) 결과의 좌표 */
@@ -468,7 +487,7 @@ function searchAction_(q) {
   q = String(q || '').trim();
   if (!q) throw new Error('검색어를 입력하세요.');
   const results = searchPlaces_(q, false);
-  return { results: results, engine: prop_('KAKAO_REST_KEY') ? 'kakao' : 'google', near: !!NEAR_ };
+  return { results: results, engine: engineName_(), near: !!NEAR_ };
 }
 
 /** "OO아파트 101동 1203호"처럼 상세주소가 붙어 있으면 뒤에서부터 떼어내며 재시도 */
@@ -524,6 +543,13 @@ function searchPlaces_(q, firstOnly) {
   };
   const enough = function (n) { return firstOnly ? out.length >= 1 : out.length >= n; };
   const key = prop_('KAKAO_REST_KEY');
+  const naver = naverKeys_();
+  // 장소 이름 검색어 후보 (동·호수 떼기 + 띄어쓰기 변형)
+  const kws = [];
+  const base = stripUnit_(q);
+  [base].concat(addressCandidates_(base).slice(1, 3)).forEach(function (c) {
+    queryVariants_(c).forEach(function (v) { if (kws.indexOf(v) < 0) kws.push(v); });
+  });
 
   if (key) {
     // 1) 주소
@@ -540,11 +566,6 @@ function searchPlaces_(q, firstOnly) {
     }
     // 2) 장소 이름 (기준 위치 근처 먼저 → 전국)
     if (!enough(1) || !firstOnly) {
-      const kws = [];
-      const base = stripUnit_(q);
-      [base].concat(addressCandidates_(base).slice(1, 3)).forEach(function (c) {
-        queryVariants_(c).forEach(function (v) { if (kws.indexOf(v) < 0) kws.push(v); });
-      });
       const maxTries = firstOnly ? 6 : 10;      // 한 범위(근처/전국)마다 시도하는 검색어 수
       const scopes = NEAR_ ? [{ x: NEAR_.lng, y: NEAR_.lat, radius: 20000 }, null] : [null];
       for (let s = 0; s < scopes.length && !enough(firstOnly ? 1 : 6); s++) {
@@ -563,6 +584,18 @@ function searchPlaces_(q, firstOnly) {
     }
   }
 
+  // 2-2) 네이버 지역 검색 (카카오로 못 찾았거나, 후보를 더 보여줄 때)
+  if (naver && (!out.length || (!firstOnly && out.length < 4))) {
+    const area = NEAR_ && NEAR_.area;
+    const nq = [];
+    kws.forEach(function (v) { if (area && v.indexOf(area) < 0) nq.push(area + ' ' + v); });
+    kws.forEach(function (v) { nq.push(v); });
+    const tries = firstOnly ? 4 : 6;
+    for (let i = 0; i < nq.length && i < tries && !enough(firstOnly ? 1 : 6); i++) {
+      (naverLocal_(nq[i], naver) || []).forEach(function (it) { push(it); });
+    }
+  }
+
   // 3) 구글
   if (!out.length) {
     try {
@@ -575,17 +608,42 @@ function searchPlaces_(q, firstOnly) {
     } catch (err) {
       warn_('구글 지오코더 오류: ' + err.message);
     }
-    if (!key) warn_('카카오 REST 키(KAKAO_REST_KEY)가 없어 아파트·건물 이름으로는 잘 못 찾아요. 도로명주소로 입력하거나 키를 넣어 주세요.');
+    if (!key && !naver) warn_('카카오나 네이버 검색 키가 없어 아파트·건물 이름으로는 잘 못 찾아요. 도로명주소로 입력하거나 키를 넣어 주세요.');
   }
 
   // 주소 검색 결과를 먼저, 장소는 가까운 순 (기준 위치가 있을 때)
   if (NEAR_) {
     out.sort(function (a, b) {
       if ((a.src === 'address') !== (b.src === 'address')) return a.src === 'address' ? -1 : 1;
-      return 0;
+      return (a.distance || 0) - (b.distance || 0);
     });
   }
   return out.slice(0, 8);
+}
+
+/**
+ * 네이버 지역 검색 (한 번에 최대 5곳). 좌표는 WGS84 경위도.
+ * 예전 개발자센터 응답처럼 정수(×10^7)로 오면 나눠서 맞춤
+ */
+function naverLocal_(query, k) {
+  const url = k.hub
+    ? 'https://naverapihub.apigw.ntruss.com/search/v1/local?format=json&display=5&query=' + encodeURIComponent(query)
+    : 'https://openapi.naver.com/v1/search/local.json?display=5&query=' + encodeURIComponent(query);
+  const headers = k.hub
+    ? { 'X-NCP-APIGW-API-KEY-ID': k.id, 'X-NCP-APIGW-API-KEY': k.secret }
+    : { 'X-Naver-Client-Id': k.id, 'X-Naver-Client-Secret': k.secret };
+  const res = UrlFetchApp.fetch(url, { headers: headers, muteHttpExceptions: true });
+  const code = res.getResponseCode();
+  if (code !== 200) {
+    warn_('네이버 검색 오류(HTTP ' + code + '). ' + (k.hub ? 'NAVER API HUB에서 검색 API 사용 설정과 키' : '개발자센터 애플리케이션의 검색 API 사용 설정과 키') + '를 확인하세요.');
+    return null;
+  }
+  const clean = function (t) { return String(t || '').replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").trim(); };
+  return (JSON.parse(res.getContentText()).items || []).map(function (it) {
+    let lng = Number(it.mapx), lat = Number(it.mapy);
+    if (Math.abs(lng) > 1000) { lng = lng / 1e7; lat = lat / 1e7; }
+    return { label: clean(it.title), address: clean(it.roadAddress || it.address), lat: lat, lng: lng, src: 'naver' };
+  }).filter(function (p) { return p.lat > 33 && p.lat < 39.5 && p.lng > 124 && p.lng < 132; });
 }
 
 /** 카카오 로컬 API (type: address | keyword). 오류면 null */
