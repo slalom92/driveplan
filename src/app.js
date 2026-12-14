@@ -72,8 +72,8 @@ const todayStr = () => {
 
 /** 시트에 적힌 그 모드의 주소. 등원인데 등원지가 비어 있으면 목적지(집)를 씀 */
 function sheetAddr(s, m = addrM()) {
-  if (m === 'up' && s.upDest) return { dest: s.upDest, lat: s.upLat ?? null, lng: s.upLng ?? null, kind: 'upDest' };
-  return { dest: s.dest, lat: s.lat ?? null, lng: s.lng ?? null, kind: 'dest' };
+  if (m === 'up' && s.upDest) return { dest: s.upDest, lat: s.upLat ?? null, lng: s.upLng ?? null, addrKind: 'upDest' };
+  return { dest: s.dest, lat: s.lat ?? null, lng: s.lng ?? null, addrKind: 'dest' };
 }
 const overrideOf = (s, m = addrM()) => ((S.overrides[S.settings.sheet] || {})[m] || {})[keyOf(s)] || null;
 /** 경로·화면에 실제로 쓸 학생 정보 (오늘만 주소가 있으면 그걸로) */
@@ -81,8 +81,8 @@ function eff(s, m = addrM()) {
   const o = overrideOf(s, m);
   const b = sheetAddr(s, m);
   return o
-    ? { ...s, dest: o.dest, lat: o.lat, lng: o.lng, override: true, kind: b.kind }
-    : { ...s, dest: b.dest, lat: b.lat, lng: b.lng, override: false, kind: b.kind };
+    ? { ...s, dest: o.dest, lat: o.lat, lng: o.lng, override: true, addrKind: b.addrKind }
+    : { ...s, dest: b.dest, lat: b.lat, lng: b.lng, override: false, addrKind: b.addrKind };
 }
 function setOverride(s, f, m = addrM()) {
   const bySheet = (S.overrides[S.settings.sheet] ||= {});
@@ -437,7 +437,7 @@ function renderStudents() {
       : '';
     const badge = s.override
       ? '<span class="badge-today">오늘만</span>'
-      : (isUp() && s.kind === 'upDest' ? '<span class="badge-up">등원지</span>' : '');
+      : (isUp() && s.addrKind === 'upDest' ? '<span class="badge-up">등원지</span>' : '');
     return `<li class="stu${on ? ' on' : ''}">
       <label><input type="checkbox" data-key="${esc(k)}"${on ? ' checked' : ''}>
         <span class="name">${esc(s.name)}${distText(s)}</span>
@@ -458,7 +458,7 @@ function mixRow(orig) {
   const pick = eff(orig, 'up');
   const lines = [];
   if (up && !down) {
-    lines.push(`${pick.override ? '<span class="badge-today">오늘만</span>' : (pick.kind === 'upDest' ? '<span class="badge-up">등원지</span>' : '')}${esc(pick.dest || '주소 없음')}${pick.lat == null ? ' · 위치 못 찾음' : ''}`);
+    lines.push(`${pick.override ? '<span class="badge-today">오늘만</span>' : (pick.addrKind === 'upDest' ? '<span class="badge-up">등원지</span>' : '')}${esc(pick.dest || '주소 없음')}${pick.lat == null ? ' · 위치 못 찾음' : ''}`);
   } else {
     lines.push(`${home.override ? '<span class="badge-today">오늘만</span>' : ''}${esc(home.dest || '주소 없음')}${home.lat == null ? ' · 위치 못 찾음' : ''}`);
   }
@@ -926,6 +926,7 @@ function bindAddressEditor() {
       : [`시트 목적지: ${editing.dest || '(없음)'}`];
     if (o) lines.push(`오늘만 ${LABEL[editMode]} 주소: ${o.dest}`);
     $('#addrTitle').textContent = editing.name;
+    form.stuName.value = editing.name;
     $('#addrOrig').textContent = lines.join('\n');
     $('#addrLabel').textContent = editMode === 'up' ? '등원 때 태울 곳 바꾸기' : '하원 목적지 주소 바꾸기';
     form.addr.value = o ? o.dest : '';
@@ -964,6 +965,40 @@ function bindAddressEditor() {
     } finally {
       applyBtn.disabled = false;
       applyBtn.textContent = '주소 확인';
+    }
+  });
+
+  // 이름 바꾸기 → 시트의 '학원생 이름' 칸에 바로 저장
+  const nameBtn = $('#btnNameSave');
+  form.stuName.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); nameBtn.click(); }
+  });
+  nameBtn.addEventListener('click', async () => {
+    if (!editing) return;
+    const newName = form.stuName.value.trim();
+    if (!newName) { say('이름을 입력하세요.'); form.stuName.focus(); return; }
+    if (newName === editing.name) { say('이름이 그대로예요.'); return; }
+    nameBtn.disabled = true;
+    nameBtn.textContent = '저장 중…';
+    say('');
+    try {
+      const payload = { sheet: S.settings.sheet, row: editing.row, name: editing.name, newName };
+      let res = await api('renameStudent', payload);
+      if (res.duplicate) {
+        if (!confirm(`'${newName}' 학생이 이미 있어요.\n(${res.existing.join(' / ')})\n그래도 이 이름으로 바꿀까요?`)) { say('같은 이름이 있어서 바꾸지 않았어요.'); return; }
+        res = await api('renameStudent', { ...payload, allowDuplicate: true });
+      }
+      const old = editing.name;
+      renameStudentLocally(editing, res.student.name);
+      $('#addrTitle').textContent = editing.name;
+      form.stuName.value = editing.name;
+      toast(`'${old}' → '${editing.name}' 이름을 시트에 저장했어요.`);
+    } catch (err) {
+      say(oldApi(err) ? 'Apps Script를 새 버전으로 배포하고 웹앱도 다시 올려야 이름을 바꿀 수 있어요.' : err.message);
+      if (/시트 내용이 바뀌었/.test(err.message)) loadStudents();
+    } finally {
+      nameBtn.disabled = false;
+      nameBtn.textContent = '이름 저장';
     }
   });
 
@@ -1033,6 +1068,35 @@ function bindAddressEditor() {
     saveLocal();
     renderStudents();
   });
+}
+
+/**
+ * 이름이 바뀌면 학생 키(행|이름)도 바뀜 → 체크 상태와 '오늘만' 주소를 새 키로 옮기고,
+ * 같은 지점의 경로 화면에 보이는 이름도 바꿈
+ */
+function renameStudentLocally(s, newName) {
+  const sheet = S.settings.sheet;
+  const oldName = s.name;
+  const oldKey = keyOf(s);
+  s.name = newName;
+  const newKey = keyOf(s);
+  for (const m of MODES) {
+    if (S.checks[m].delete(oldKey)) S.checks[m].add(newKey);
+    const ov = (S.overrides[sheet] || {})[m];
+    if (ov && ov[oldKey]) { ov[newKey] = ov[oldKey]; delete ov[oldKey]; }
+  }
+  for (const t of Object.values(S.trips)) {
+    if (!t || t.sheet !== sheet) continue;
+    if (t.selKey) t.selKey = t.selKey.split(oldKey).join(newKey);   // '선택이 바뀌었어요' 안내가 잘못 뜨지 않게
+    for (const st of t.stops) {
+      st.names = st.names.map((n) => (n === oldName ? newName : n));
+      (st.people || []).forEach((p) => { if (p.name === oldName) p.name = newName; });
+    }
+  }
+  if (sheet) S.cache[sheet] = S.students;
+  saveLocal();
+  renderStudents();
+  renderRoute();
 }
 
 /**

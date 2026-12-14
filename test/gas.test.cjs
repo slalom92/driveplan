@@ -218,3 +218,17 @@ assert.equal(r.results[0].src, 'address'); assert.ok(!fetches.some((u) => decode
 console.log('네이버에 없는 도로명주소 → 카카오:', r.results[0].dest);
 delete props.NAVER_HUB_ID; delete props.NAVER_HUB_SECRET;
 console.log('네이버 우선 테스트 통과');
+
+// ───── 이름 바꾸기 ─────
+r = post({ action: 'list', token: 'tok', sheet: '용인점' });
+const g = r.students[0];
+r = post({ action: 'renameStudent', token: 'tok', sheet: '용인점', row: g.row, name: g.name, newName: '  가나(새이름) ' });
+assert.ok(r.ok, r.error); assert.equal(r.student.name, '가나(새이름)'); assert.equal(yong.data[g.row - 1][0], '가나(새이름)');
+assert.equal(r.student.dest, g.dest);
+r = post({ action: 'renameStudent', token: 'tok', sheet: '용인점', row: g.row, name: '가나(새이름)', newName: '다라' });   // 같은 이름 있음
+assert.equal(r.duplicate, true);
+r = post({ action: 'renameStudent', token: 'tok', sheet: '용인점', row: g.row, name: '가나(새이름)', newName: '다라', allowDuplicate: true });
+assert.equal(r.student.name, '다라');
+r = post({ action: 'renameStudent', token: 'tok', sheet: '용인점', row: g.row, name: '엉뚱', newName: 'x' }); assert.equal(r.ok, false);
+r = post({ action: 'renameStudent', token: 'tok', sheet: '용인점', row: g.row, name: '다라', newName: '  ' }); assert.equal(r.ok, false);
+console.log('이름 바꾸기 테스트 통과');

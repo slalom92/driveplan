@@ -60,6 +60,9 @@ body[data-mode="mix"] #formNew .check input { accent-color: #b98a00; }
 .pick-list .km { color: var(--ok); font-weight: 800; margin-left: 6px; font-size: 13px; }
 #pickHint { margin: 0; }
 .which { display: flex; gap: 6px; }
+#formAddr .sep { border: 0; border-top: 1px solid var(--line); margin: 2px 0; width: 100%; }
+#formAddr .row { display: flex; gap: 8px; }
+#formAddr .row input { flex: 1; min-width: 0; width: 0; }
 .which button { flex: 1; min-height: 40px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); font-weight: 800; color: var(--sub); }
 .which [aria-pressed="true"] { background: var(--bus-ink); border-color: var(--bus-ink); color: #fff; }
 

@@ -113,6 +113,13 @@
   <dialog id="dlgAddr">
     <form method="dialog" id="formAddr">
       <h2 id="addrTitle">목적지</h2>
+      <label>이름
+        <div class="row">
+          <input name="stuName" autocomplete="off" maxlength="30" enterkeyhint="done">
+          <button type="button" id="btnNameSave" class="chip">이름 저장</button>
+        </div>
+      </label>
+      <hr class="sep">
       <div id="addrWhich" class="which" hidden>
         <button type="button" data-which="down">하원 목적지</button>
         <button type="button" data-which="up">등원지</button>

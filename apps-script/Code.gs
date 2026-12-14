@@ -61,6 +61,7 @@ function doPost(e) {
       case 'updateDest': result = updateDest_(body); break;
       case 'addStudent': result = addStudent_(body); break;
       case 'deleteStudent': result = deleteStudent_(body); break;
+      case 'renameStudent': result = renameStudent_(body); break;
       case 'geocode': result = { point: geocode_(String(body.q || '')) }; break;
       case 'search':  result = searchAction_(body.q); break;
       case 'matrix':  result = roadMatrix_(body.points); break;
@@ -409,6 +410,34 @@ function addStudent_(p) {
     sh.getRange(row, 1, 1, line.length).setValues([line]);
 
     return { student: studentOf_(line, row, cols) };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * 웹앱에서 학생 이름 바꾸기
+ * p: { sheet, row, name(지금 이름), newName, allowDuplicate? }
+ */
+function renameStudent_(p) {
+  const newName = String(p.newName || '').trim();
+  if (!newName) throw new Error('새 이름을 입력하세요.');
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    const sh = getSheet_(p.sheet);
+    const cols = ensureCols_(sh);
+    const at = rowOf_(sh, cols, p);
+    if (!p.allowDuplicate) {
+      const rows = readRows_(sh, cols);
+      const same = rows.filter(function (r, i) { return i + 2 !== at.row && String(r[cols.name - 1]).trim() === newName; });
+      if (same.length) {
+        return { duplicate: true, existing: same.map(function (r) { return String(r[cols.dest - 1]).trim(); }) };
+      }
+    }
+    sh.getRange(at.row, cols.name).setValue(newName);
+    at.r[cols.name - 1] = newName;
+    return { student: studentOf_(at.r, at.row, cols) };
   } finally {
     lock.releaseLock();
   }
