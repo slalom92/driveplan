@@ -232,3 +232,13 @@ assert.equal(r.student.name, '다라');
 r = post({ action: 'renameStudent', token: 'tok', sheet: '용인점', row: g.row, name: '엉뚱', newName: 'x' }); assert.equal(r.ok, false);
 r = post({ action: 'renameStudent', token: 'tok', sheet: '용인점', row: g.row, name: '다라', newName: '  ' }); assert.equal(r.ok, false);
 console.log('이름 바꾸기 테스트 통과');
+
+// ───── 등원지 지우기 ─────
+r = post({ action: 'list', token: 'tok', sheet: '용인점' });
+const withUp = r.students.find((x) => x.upDest);
+r = post({ action: 'updateDest', token: 'tok', sheet: '용인점', mode: 'up', clear: true, row: withUp.row, name: withUp.name });
+assert.ok(r.ok, r.error); assert.equal(r.student.upDest, ''); assert.equal(r.student.upLat, null); assert.equal(r.student.dest, withUp.dest);
+assert.equal(yong.data[withUp.row - 1][C(yong, '등원지')], '');
+r = post({ action: 'updateDest', token: 'tok', sheet: '용인점', mode: 'down', clear: true, row: withUp.row, name: withUp.name });
+assert.equal(r.ok, false);   // 하원 목적지는 지울 수 없음
+console.log('등원지 지우기 테스트 통과');

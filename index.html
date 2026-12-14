@@ -120,8 +120,8 @@
         </div>
       </label>
       <hr class="sep">
-      <div id="addrWhich" class="which" hidden>
-        <button type="button" data-which="down">하원 목적지</button>
+      <div id="addrWhich" class="which" role="radiogroup" aria-label="바꿀 주소">
+        <button type="button" data-which="down">하원 목적지 (집)</button>
         <button type="button" data-which="up">등원지</button>
       </div>
       <p id="addrOrig" class="hint"></p>
@@ -129,6 +129,7 @@
         <input name="addr" autocomplete="off" enterkeyhint="search" placeholder="도로명주소 (예: 수원시 영통구 광교중앙로 140)">
       </label>
       <p id="addrResult" class="hint warn-text" hidden></p>
+      <button type="button" id="btnUpClear" class="link" hidden>등원지 지우기 (등원도 집에서 태우기)</button>
       <div class="dlg-actions">
         <button type="button" id="btnAddrReset" class="ghost" hidden>시트 주소로</button>
         <button type="button" class="ghost" data-close>닫기</button>

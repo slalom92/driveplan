@@ -338,8 +338,9 @@ function coordsFor_(addr, lat, lng) {
  */
 function updateDest_(p) {
   const dest = String(p.dest || '').trim();
-  if (!dest) throw new Error('주소가 비어 있습니다.');
   const mode = modeOf_(p.mode);
+  if (p.clear && mode === 'up') return clearUpDest_(p);   // 등원지 지우기 → 등원 때도 목적지(집)에서 태움
+  if (!dest) throw new Error('주소가 비어 있습니다.');
   const lock = LockService.getScriptLock();
   lock.waitLock(10000);
   try {
@@ -351,6 +352,26 @@ function updateDest_(p) {
       ? [[cols.upDest, dest], [cols.upLat, pt.lat], [cols.upLng, pt.lng], [cols.upGeo, dest]]
       : [[cols.dest, dest], [cols.lat, pt.lat], [cols.lng, pt.lng], [cols.geo, dest]];
     set.forEach(function (x) { sh.getRange(at.row, x[0]).setValue(x[1]); at.r[x[0] - 1] = x[1]; });
+    return { student: studentOf_(at.r, at.row, cols) };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/** 등원지를 비워서 등원 때도 목적지(집)를 쓰게 함 */
+function clearUpDest_(p) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    const sh = getSheet_(p.sheet);
+    const cols = ensureCols_(sh);
+    const at = rowOf_(sh, cols, p);
+    if (cols.upDest) {
+      [cols.upDest, cols.upLat, cols.upLng, cols.upGeo].forEach(function (c) {
+        sh.getRange(at.row, c).setValue('');
+        at.r[c - 1] = '';
+      });
+    }
     return { student: studentOf_(at.r, at.row, cols) };
   } finally {
     lock.releaseLock();

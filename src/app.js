@@ -438,9 +438,10 @@ function renderStudents() {
     const badge = s.override
       ? '<span class="badge-today">오늘만</span>'
       : (isUp() && s.addrKind === 'upDest' ? '<span class="badge-up">등원지</span>' : '');
+    const sep = !isUp() && orig.upDest ? '<span class="badge-sep" title="등원 위치가 따로 있어요">등원 따로</span>' : '';
     return `<li class="stu${on ? ' on' : ''}">
       <label><input type="checkbox" data-key="${esc(k)}"${on ? ' checked' : ''}>
-        <span class="name">${esc(s.name)}${distText(s)}</span>
+        <span class="name">${esc(s.name)}${sep}${distText(s)}</span>
         <span class="dest${s.lat == null ? ' bad' : ''}">${badge}${esc(s.dest || '주소 없음')}${s.lat == null ? ' · 위치 못 찾음' : ''}</span>
       </label><button type="button" class="edit" data-edit="${esc(k)}" aria-label="${esc(s.name)} 수정">수정</button>${map}</li>`;
   }).join('') + (S.sheets.length || S.students.length
@@ -912,7 +913,6 @@ function bindAddressEditor() {
     } else {
       editMode = mode();
     }
-    which.hidden = !isMix();
     fill();
     dlg.showModal();
     form.addr.focus();
@@ -921,18 +921,46 @@ function bindAddressEditor() {
   function fill() {
     which.querySelectorAll('[data-which]').forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.which === editMode)));
     const o = overrideOf(editing, editMode);
-    const lines = editMode === 'up'
-      ? [`시트 등원지: ${editing.upDest || '(없음 — 목적지로 태워요)'}`, `목적지(집): ${editing.dest || '(없음)'}`]
-      : [`시트 목적지: ${editing.dest || '(없음)'}`];
-    if (o) lines.push(`오늘만 ${LABEL[editMode]} 주소: ${o.dest}`);
+    // 두 주소를 항상 같이 보여줌 (등원 위치와 하원 위치가 다른 학생 확인용)
+    const lines = [
+      `하원 목적지(집): ${editing.dest || '(없음)'}`,
+      `등원지: ${editing.upDest || '(없음 — 등원도 집에서 태워요)'}`,
+    ];
+    const oDown = overrideOf(editing, 'down');
+    const oUp = overrideOf(editing, 'up');
+    if (oDown) lines.push(`오늘만 하원 주소: ${oDown.dest}`);
+    if (oUp) lines.push(`오늘만 등원 주소: ${oUp.dest}`);
     $('#addrTitle').textContent = editing.name;
     form.stuName.value = editing.name;
     $('#addrOrig').textContent = lines.join('\n');
     $('#addrLabel').textContent = editMode === 'up' ? '등원 때 태울 곳 바꾸기' : '하원 목적지 주소 바꾸기';
     form.addr.value = o ? o.dest : '';
+    form.addr.placeholder = editMode === 'up' ? '등원 때 태울 곳 (예: OO초등학교 정문)' : '도로명주소 또는 아파트 이름';
     $('#btnAddrReset').hidden = !o;
+    $('#btnUpClear').hidden = !(editMode === 'up' && editing.upDest);
     say('');
   }
+
+  // 등원지 지우기: 시트의 등원지를 비워서 등원 때도 집에서 태움
+  $('#btnUpClear').addEventListener('click', async () => {
+    if (!editing || !editing.upDest) return;
+    if (!confirm(`${editing.name} 학생의 등원지(${editing.upDest})를 지울까요?\n등원 때도 집(${editing.dest || '목적지'})에서 태워요.`)) return;
+    busy('등원지 지우는 중…');
+    try {
+      const { student } = await api('updateDest', { sheet: S.settings.sheet, mode: 'up', clear: true, row: editing.row, name: editing.name });
+      Object.assign(editing, student);
+      clearOverride(editing, 'up');
+      if (S.settings.sheet) S.cache[S.settings.sheet] = S.students;
+      saveLocal();
+      renderStudents();
+      fill();
+      toast('등원지를 지웠어요. 등원 때도 집에서 태워요.');
+    } catch (err) {
+      say(oldApi(err) || /비어 있습니다/.test(err.message) ? 'Apps Script를 새 버전으로 배포해야 등원지를 지울 수 있어요.' : err.message);
+    } finally {
+      busy();
+    }
+  });
 
   // [주소 확인] 또는 키보드 Enter → 주소 검색 → 확인창
   form.addEventListener('submit', async (e) => {
