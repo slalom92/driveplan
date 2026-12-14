@@ -113,7 +113,7 @@
 
   <dialog id="dlgAddr">
     <form method="dialog" id="formAddr">
-      <h2 id="addrTitle">목적지</h2>
+      <h2 id="addrTitle">하원지</h2>
       <label>이름
         <div class="row">
           <input name="stuName" autocomplete="off" maxlength="30" enterkeyhint="done">
@@ -122,11 +122,11 @@
       </label>
       <hr class="sep">
       <div id="addrWhich" class="which" role="radiogroup" aria-label="바꿀 주소">
-        <button type="button" data-which="down">하원 목적지 (집)</button>
+        <button type="button" data-which="down">하원지 (집)</button>
         <button type="button" data-which="up">등원지</button>
       </div>
       <p id="addrOrig" class="hint"></p>
-      <label><span id="addrLabel">목적지 주소 바꾸기</span>
+      <label><span id="addrLabel">하원지 주소 바꾸기</span>
         <input name="addr" autocomplete="off" enterkeyhint="search" placeholder="도로명주소 (예: 수원시 영통구 광교중앙로 140)">
       </label>
       <button type="button" id="btnAddrMap" class="ghost map-btn">🗺 지도에서 위치 직접 고르기</button>
@@ -198,10 +198,10 @@
       <label>이름
         <input name="name" autocomplete="off" maxlength="30" enterkeyhint="next" placeholder="예: 김민수">
       </label>
-      <label>하원 목적지 (집)
+      <label>하원지 (집)
         <div class="row">
           <input name="dest" autocomplete="off" enterkeyhint="next" placeholder="도로명주소 또는 아파트 이름">
-          <button type="button" class="chip" data-map-for="dest" aria-label="하원 목적지를 지도에서 고르기">🗺 지도</button>
+          <button type="button" class="chip" data-map-for="dest" aria-label="하원지를 지도에서 고르기">🗺 지도</button>
         </div>
       </label>
       <label><span>등원지 <small class="hint">선택 · 비우면 집에서 태워요</small></span>
@@ -224,7 +224,7 @@
       <h2 id="confirmTitle">스프레드시트에도 저장할까요?</h2>
       <div id="confirmText" class="confirm-text"></div>
       <div class="dlg-col">
-        <button value="sheet" class="primary" id="confirmSheet">네, 시트 목적지도 바꿀게요</button>
+        <button value="sheet" class="primary" id="confirmSheet">네, 시트 하원지도 바꿀게요</button>
         <button value="today" class="ghost" id="confirmToday">아니요, 오늘 경로에만 쓸게요</button>
         <button value="cancel" class="ghost" autofocus>취소</button>
       </div>

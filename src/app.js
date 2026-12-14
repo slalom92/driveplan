@@ -74,7 +74,7 @@ const todayStr = () => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
 
-/** 시트에 적힌 그 모드의 주소. 등원인데 등원지가 비어 있으면 목적지(집)를 씀 */
+/** 시트에 적힌 그 모드의 주소. 등원인데 등원지가 비어 있으면 하원지(집)를 씀 */
 function sheetAddr(s, m = addrM()) {
   if (m === 'up' && s.upDest) return { dest: s.upDest, lat: s.upLat ?? null, lng: s.upLng ?? null, addrKind: 'upDest' };
   return { dest: s.dest, lat: s.lat ?? null, lng: s.lng ?? null, addrKind: 'dest' };
@@ -541,7 +541,7 @@ function renderStudents() {
   if (S.oldScript === 'branch') showListMsg(`Apps Script가 예전 버전이라 지점 목록을 받지 못했어요.\n${REDEPLOY}`, true);
   else if (S.oldScript === 'mode' && isUp()) showListMsg(`Apps Script가 예전 버전이라 등원 체크를 시트에 저장할 수 없어요.\n${REDEPLOY}`, true);
   else if (!S.students.length && !S.sheets.length) showListMsg('학생 목록을 불러오는 중이에요…');
-  else if (!S.students.length) showListMsg('시트에 학생이 없어요. "학원생 이름"과 "목적지" 열을 확인하세요.');
+  else if (!S.students.length) showListMsg('시트에 학생이 없어요. "학원생 이름"과 "하원지" 열을 확인하세요.');
   else if (bad.length) showListMsg(`${L()} 주소를 찾지 못한 학생: ${bad.map((s) => s.name).join(', ')}\n각 학생의 [수정] 버튼으로 바로 고칠 수 있어요.`, true);
   else showListMsg('');
 
@@ -1007,7 +1007,7 @@ function bind() {
   });
 }
 
-/* ───────── 주소 직접 입력 (지금 모드의 주소: 등원이면 등원지, 하원이면 목적지) ───────── */
+/* ───────── 주소 직접 입력 (지금 모드의 주소: 등원이면 등원지, 하원이면 하원지) ───────── */
 function bindAddressEditor() {
   const dlg = $('#dlgAddr');
   const form = $('#formAddr');
@@ -1018,9 +1018,9 @@ function bindAddressEditor() {
   let found = null;
   let editMode = 'down';
   const say = (t) => { result.hidden = !t; result.textContent = t || ''; };
-  const fieldName = (m) => (m === 'up' ? '등원지' : '목적지');
+  const fieldName = (m) => (m === 'up' ? '등원지' : '하원지');
 
-  // 함께 모드에서는 바꿀 주소(하원 목적지 / 등원지)를 창 안에서 고름
+  // 함께 모드에서는 바꿀 주소(하원지 / 등원지)를 창 안에서 고름
   const which = $('#addrWhich');
   which.addEventListener('click', (e) => {
     const b = e.target.closest('[data-which]');
@@ -1051,7 +1051,7 @@ function bindAddressEditor() {
     const o = overrideOf(editing, editMode);
     // 두 주소를 항상 같이 보여줌 (등원 위치와 하원 위치가 다른 학생 확인용)
     const lines = [
-      `하원 목적지(집): ${editing.dest || '(없음)'}`,
+      `하원지(집): ${editing.dest || '(없음)'}`,
       `등원지: ${editing.upDest || '(없음 — 등원도 집에서 태워요)'}`,
     ];
     const oDown = overrideOf(editing, 'down');
@@ -1061,7 +1061,7 @@ function bindAddressEditor() {
     $('#addrTitle').textContent = editing.name;
     form.stuName.value = editing.name;
     $('#addrOrig').textContent = lines.join('\n');
-    $('#addrLabel').textContent = editMode === 'up' ? '등원 때 태울 곳 바꾸기' : '하원 목적지 주소 바꾸기';
+    $('#addrLabel').textContent = editMode === 'up' ? '등원 때 태울 곳 바꾸기' : '하원지 주소 바꾸기';
     form.addr.value = o ? o.dest : '';
     form.addr.placeholder = editMode === 'up' ? '등원 때 태울 곳 (예: OO초등학교 정문)' : '도로명주소 또는 아파트 이름';
     $('#btnAddrReset').hidden = !o;
@@ -1072,7 +1072,7 @@ function bindAddressEditor() {
   // 등원지 지우기: 시트의 등원지를 비워서 등원 때도 집에서 태움
   $('#btnUpClear').addEventListener('click', async () => {
     if (!editing || !editing.upDest) return;
-    if (!confirm(`${editing.name} 학생의 등원지(${editing.upDest})를 지울까요?\n등원 때도 집(${editing.dest || '목적지'})에서 태워요.`)) return;
+    if (!confirm(`${editing.name} 학생의 등원지(${editing.upDest})를 지울까요?\n등원 때도 집(${editing.dest || '하원지'})에서 태워요.`)) return;
     busy('등원지 지우는 중…');
     try {
       const { student } = await api('updateDest', { sheet: S.settings.sheet, mode: 'up', clear: true, row: editing.row, name: editing.name });
@@ -1122,7 +1122,7 @@ function bindAddressEditor() {
       <b>${esc(editing.name)}</b>
       <span class="hint">시트 ${fn}</span><span>${esc(now)}</span>
       <span class="hint">새 주소</span><span class="new">${esc(found.dest)}</span>
-      ${editMode === 'up' ? '<span class="hint full">하원 목적지(집)는 그대로예요.</span>' : ''}
+      ${editMode === 'up' ? '<span class="hint full">하원지(집)는 그대로예요.</span>' : ''}
       ${mapLink('📍 지도에서 위치 확인', editing.name, found.lat, found.lng, found.dest)}`;
     confirmDlg.returnValue = '';
     confirmDlg.showModal();
@@ -1135,7 +1135,7 @@ function bindAddressEditor() {
     const typed = form.addr.value.trim();
     try {
       const pin = await pickOnMap({
-        title: `${editing.name} · ${editMode === 'up' ? '등원 때 태울 곳' : '하원 목적지'}`,
+        title: `${editing.name} · ${editMode === 'up' ? '등원 때 태울 곳' : '하원지'}`,
         center: now.lat != null ? now : null,
       });
       if (!pin) return;
@@ -1187,7 +1187,7 @@ function bindAddressEditor() {
     if (!editing) return;
     dlg.close();
     $('#delTitle').textContent = `${editing.name} 학생을 삭제할까요?`;
-    $('#delText').textContent = `${S.settings.sheet || '시트'}에서 이 학생 줄이 지워져요. 등원·하원 정보가 함께 지워져요.\n목적지: ${editing.dest || '(없음)'}${editing.upDest ? `\n등원지: ${editing.upDest}` : ''}\n\n지운 내용은 시트의 '삭제된 학생' 탭에 보관돼요.`;
+    $('#delText').textContent = `${S.settings.sheet || '시트'}에서 이 학생 줄이 지워져요. 등원·하원 정보가 함께 지워져요.\n하원지: ${editing.dest || '(없음)'}${editing.upDest ? `\n등원지: ${editing.upDest}` : ''}\n\n지운 내용은 시트의 '삭제된 학생' 탭에 보관돼요.`;
     delDlg.returnValue = '';
     delDlg.showModal();
   });
@@ -1396,7 +1396,7 @@ function bindNewStudent() {
   form.querySelectorAll('[data-map-for]').forEach((b) => b.addEventListener('click', async () => {
     const field = b.dataset.mapFor;
     try {
-      const pin = await pickOnMap({ title: field === 'dest' ? '하원 목적지 (집)' : '등원지', center: pinned[field] || null });
+      const pin = await pickOnMap({ title: field === 'dest' ? '하원지 (집)' : '등원지', center: pinned[field] || null });
       if (!pin) return;
       const text = pinnedText(pin, form[field].value);
       form[field].value = text;
@@ -1422,7 +1422,7 @@ function bindNewStudent() {
     const dest = form.dest.value.trim();
     const upDest = form.upDest.value.trim();
     if (!name) { say('이름을 입력하세요.'); form.name.focus(); return; }
-    if (!dest) { say('하원 목적지(집) 주소를 입력하세요.'); form.dest.focus(); return; }
+    if (!dest) { say('하원지(집) 주소를 입력하세요.'); form.dest.focus(); return; }
     const m = addrM();
     btn.disabled = true;
     btn.textContent = '주소 찾는 중…';
@@ -1430,12 +1430,12 @@ function bindNewStudent() {
     try {
       const point = usePinned('dest', dest) || await findPlace(dest);
       if (!point) return;
-      if (point.none) { say(`목적지 "${dest}"(을)를 찾지 못했어요. ${point.hint || ''}`); form.dest.focus(); return; }
+      if (point.none) { say(`하원지 "${dest}"(을)를 찾지 못했어요. ${point.hint || ''}`); form.dest.focus(); return; }
       let up = null;
       if (upDest) {
         up = usePinned('upDest', upDest) || await findPlace(upDest);
         if (!up) return;
-        if (up.none) { say(`등원지 "${upDest}"(을)를 찾지 못했어요. 비워 두면 목적지(집)에서 태워요. ${up.hint || ''}`); form.upDest.focus(); return; }
+        if (up.none) { say(`등원지 "${upDest}"(을)를 찾지 못했어요. 비워 두면 하원지(집)에서 태워요. ${up.hint || ''}`); form.upDest.focus(); return; }
       }
       btn.textContent = '저장 중…';
       const payload = {

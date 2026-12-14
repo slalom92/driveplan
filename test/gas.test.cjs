@@ -2,9 +2,12 @@ const fs = require('fs'), vm = require('vm'), assert = require('assert');
 function makeSheet(data, name) {
   const sh = { data, name, getName: () => sh.name,
     insertColumnAfter: (c) => sh.data.forEach((r) => r.splice(c, 0, '')),
+    deleteColumn: (c) => sh.data.forEach((r) => r.splice(c - 1, 1)),
     deleteRow: (r) => sh.data.splice(r - 1, 1),
     getLastRow: () => sh.data.length, getLastColumn: () => Math.max(...sh.data.map(r => r.length)),
     getRange: (r, c, nr = 1, nc = 1) => ({
+      getSheet: () => sh, getRow: () => r, getColumn: () => c, getNumRows: () => nr, getNumColumns: () => nc,
+      clearContent: () => { for (let i = 0; i < nr; i++) for (let j = 0; j < nc; j++) if (sh.data[r - 1 + i]) sh.data[r - 1 + i][c - 1 + j] = ''; },
       getValues: () => Array.from({ length: nr }, (_, i) => Array.from({ length: nc }, (_, j) => (sh.data[r - 1 + i] || [])[c - 1 + j] ?? '')),
       getValue: () => (sh.data[r - 1] || [])[c - 1] ?? '',
       setValue: (v) => { (sh.data[r - 1] ||= [])[c - 1] = v; },
@@ -67,10 +70,19 @@ console.log('두번째 호출 추가 요청 수(실패 주소만 재시도):', f
 r = post({ action: 'save', token: 'tok', checked: [{ row: 2, name: '김민수' }, { row: 5, name: '이지아' }] });
 assert.ok(r.ok, r.error); console.log('승차여부', main.data.map(x => x[3]), '로그', sheets['운행기록'].data);
 r = post({ action: 'save', token: 'tok', checked: [{ row: 3, name: '김민수' }] }); assert.equal(r.ok, false); console.log('행 불일치:', r.error);
-// 주소 변경 → 재계산
-main.data[1][1] = '없는주소2'; r = post({ action: 'list', token: 'tok' }); assert.equal(r.students[0].lat, null);
-// 직접 입력 좌표 유지
-main.data[1][C(main,'위도')] = 37.1; main.data[1][C(main,'경도')] = 127.1; main.data[1][C(main,'좌표주소')] = ''; r = post({ action: 'list', token: 'tok' }); assert.equal(r.students[0].lat, 37.1);
+// 새 시트에는 좌표주소 열을 만들지 않음
+assert.equal(C(main, '좌표주소'), -1, '좌표주소 열을 만들면 안 됨');
+// 시트에서 주소를 고치면(onEdit) 좌표가 비워지고 → 다시 계산
+assert.equal(main.data[1][C(main,'위도')], 37.5665);
+main.data[1][1] = '없는주소2'; ctx.onEdit({ range: main.getRange(2, 2) });
+assert.equal(main.data[1][C(main,'위도')], ''); assert.equal(main.data[2][C(main,'위도')], 37.5665, '다른 줄은 그대로');
+r = post({ action: 'list', token: 'tok' }); assert.equal(r.students[0].lat, null);
+// 좌표를 직접 넣으면 그대로 사용
+main.data[1][C(main,'위도')] = 37.1; main.data[1][C(main,'경도')] = 127.1; r = post({ action: 'list', token: 'tok' }); assert.equal(r.students[0].lat, 37.1);
+// 주소와 좌표를 같이 붙여넣으면(범위에 좌표 칸 포함) 좌표는 지우지 않음
+ctx.onEdit({ range: main.getRange(2, 1, 1, main.getLastColumn()) }); assert.equal(main.data[1][C(main,'위도')], 37.1);
+// 이름 칸만 고치면 좌표 그대로
+ctx.onEdit({ range: main.getRange(2, 1) }); assert.equal(main.data[1][C(main,'위도')], 37.1);
 r = post({ action: 'matrix', token: 'tok', points: [{ lat: 1, lng: 2 }, { lat: 3, lng: 4 }, { lat: 5, lng: 6 }] });
 console.log('matrix', r.mode, JSON.stringify(r.durations));
 console.log('GAS 테스트 통과');
@@ -242,3 +254,36 @@ assert.equal(yong.data[withUp.row - 1][C(yong, '등원지')], '');
 r = post({ action: 'updateDest', token: 'tok', sheet: '용인점', mode: 'down', clear: true, row: withUp.row, name: withUp.name });
 assert.equal(r.ok, false);   // 하원 목적지는 지울 수 없음
 console.log('등원지 지우기 테스트 통과');
+
+// ── 예전 열 구성 정리 (목적지 → 하원지, 승차여부 → 하원승차, 좌표주소 삭제) ──
+{
+  const old = makeSheet([
+    ['학원생 이름', '목적지', '승차여부', '보호자 전화번호', '위도', '경도', '좌표주소', '등원승차', '등원지', '등원위도', '등원경도', '등원좌표주소'],
+    ['홍찬성', '동탄2 아이파크 1단지', 'X', '010', 37.16, 127.11, '동탄2 아이파크 1단지', 'O', '산척동 770', 37.16, 127.10, '산척동 770'],
+    ['손고친', '시트에서 고친 주소', 'X', '', 37.5, 127.5, '예전 주소', '', '', '', '', ''],
+  ], '정리점');
+  order.push(old);
+  // 정리 전에도 예전 이름으로 그대로 동작
+  let q = post({ action: 'list', token: 'tok', sheet: '정리점' });
+  assert.ok(q.ok, q.error); assert.equal(q.students[0].dest, '동탄2 아이파크 1단지'); assert.equal(q.students[0].lat, 37.16);
+  q = post({ action: 'updateDest', token: 'tok', sheet: '정리점', row: 2, name: '홍찬성', dest: '새 집', lat: 37.2, lng: 127.2 });
+  assert.ok(q.ok, q.error); assert.equal(old.data[1][C(old, '좌표주소')], '새 집');
+  ctx.cleanupColumns();
+  assert.deepEqual(old.data[0], ['학원생 이름', '하원지', '하원승차', '보호자 전화번호', '위도', '경도', '등원승차', '등원지', '등원위도', '등원경도']);
+  assert.deepEqual(old.data[1], ['홍찬성', '새 집', 'X', '010', 37.2, 127.2, 'O', '산척동 770', 37.16, 127.10]);
+  assert.equal(old.data[2][C(old, '위도')], '', '주소만 바뀐 줄은 좌표를 비워 다시 계산');
+  q = post({ action: 'list', token: 'tok', sheet: '정리점' });
+  assert.ok(q.ok, q.error); assert.ok(q.sheets.includes('정리점'));
+  assert.equal(q.students[0].dest, '새 집'); assert.equal(q.students[0].upDest, '산척동 770'); assert.equal(q.students[0].boarded, false); assert.equal(q.students[0].boardedUp, true);
+  assert.equal(old.data[0].length, 10, '정리 후 열을 다시 만들지 않음');
+  q = post({ action: 'updateDest', token: 'tok', sheet: '정리점', mode: 'up', row: 2, name: '홍찬성', dest: '학교 정문', lat: 37.3, lng: 127.3 });
+  assert.ok(q.ok, q.error); assert.equal(old.data[1][C(old, '등원지')], '학교 정문'); assert.equal(old.data[1][C(old, '등원위도')], 37.3);
+  q = post({ action: 'addStudent', token: 'tok', sheet: '정리점', name: '새학생', dest: '새 주소', lat: 37.4, lng: 127.4, upDest: '학원 앞', upLat: 37.41, upLng: 127.41, boarded: true });
+  assert.ok(q.ok, q.error); assert.equal(old.data[0].length, 10);
+  assert.equal(old.data[3][C(old, '하원지')], '새 주소'); assert.equal(old.data[3][C(old, '등원지')], '학원 앞');
+  q = post({ action: 'updateDest', token: 'tok', sheet: '정리점', mode: 'up', clear: true, row: 2, name: '홍찬성' });
+  assert.ok(q.ok, q.error); assert.equal(q.student.upDest, '');
+  ctx.cleanupColumns();                                  // 두 번 실행해도 그대로
+  assert.equal(old.data[0].length, 10);
+  console.log('열 정리 테스트 통과');
+}
