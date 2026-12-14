@@ -3,6 +3,10 @@ import {
   haversine, maxLoad,
 } from './route.js';
 
+/* 네이버 지도 Client ID (Vercel 환경변수 VITE_NAVER_MAP_KEY_ID, 빌드할 때 들어감).
+   이 값은 원래 브라우저에 공개되는 키이고, 네이버 클라우드에 등록한 사이트 주소에서만 동작함 */
+const NAVER_MAP_KEY = (import.meta.env && import.meta.env.VITE_NAVER_MAP_KEY_ID) || '';
+
 /* ───────── 저장소 ───────── */
 const store = {
   get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } },
@@ -265,6 +269,117 @@ function choosePlace(q, list, near) {
     }, { once: true });
     dlg.showModal();
   });
+}
+
+/* ───────── 지도에서 위치 고르기 (네이버 지도) ───────── */
+let naverLoading = null;
+function loadNaverMaps() {
+  if (window.naver && window.naver.maps && window.naver.maps.Map) return Promise.resolve();
+  if (!NAVER_MAP_KEY) {
+    return Promise.reject(new Error('네이버 지도 키(VITE_NAVER_MAP_KEY_ID)가 설정되지 않았어요. README의 "지도에서 위치 고르기"를 참고해 Vercel 환경변수에 넣어 주세요.'));
+  }
+  if (naverLoading) return naverLoading;
+  naverLoading = new Promise((resolve, reject) => {
+    // 키나 등록된 사이트 주소가 맞지 않으면 네이버가 이 함수를 부름
+    window.navermap_authFailure = () => {
+      naverLoading = null;
+      toast('네이버 지도 인증에 실패했어요. 네이버 클라우드 Maps 애플리케이션에 이 사이트 주소가 등록돼 있는지 확인하세요.', { ms: 8000 });
+    };
+    const sc = document.createElement('script');
+    sc.src = `https://oapi.map.naver.com/openapi/v3/maps.js?ncpKeyId=${encodeURIComponent(NAVER_MAP_KEY)}&submodules=geocoder`;
+    sc.onload = () => (window.naver && window.naver.maps ? resolve() : reject(new Error('네이버 지도를 불러오지 못했어요.')));
+    sc.onerror = () => { naverLoading = null; reject(new Error('네이버 지도를 불러오지 못했어요. 인터넷 연결을 확인하세요.')); };
+    document.head.appendChild(sc);
+  });
+  return naverLoading;
+}
+
+/** 지도 중심의 주소 (네이버 지도 역지오코딩, 실패하면 빈 문자열) */
+function reverseGeocode(latlng) {
+  return new Promise((resolve) => {
+    const svc = window.naver.maps.Service;
+    if (!svc || !svc.reverseGeocode) return resolve('');
+    try {
+      svc.reverseGeocode({
+        coords: latlng,
+        orders: [svc.OrderType.ROAD_ADDR, svc.OrderType.ADDR].join(','),
+      }, (status, res) => {
+        if (status !== svc.Status.OK || !res || !res.v2 || !res.v2.address) return resolve('');
+        resolve(res.v2.address.roadAddress || res.v2.address.jibunAddress || '');
+      });
+    } catch { resolve(''); }
+  });
+}
+
+/**
+ * 전체 화면 지도를 띄우고, 가운데 핀이 가리키는 곳을 고름
+ * → { lat, lng, address } | null(닫기)
+ */
+let pickMap = null;
+async function pickOnMap({ title = '지도에서 위치 고르기', center = null } = {}) {
+  await loadNaverMaps();
+  const nm = window.naver.maps;
+  const dlg = $('#dlgMap');
+  const addrEl = $('#mapAddr');
+  $('#mapTitle').textContent = title;
+  // 시작 위치: 지금 주소 → 학원/현재 위치 → 목록의 첫 학생 → 서울시청
+  const anyStudent = S.students.find((s) => s.lat != null && s.lng != null);
+  const start = center && center.lat ? center
+    : (nearPoint() || (anyStudent && { lat: anyStudent.lat, lng: anyStudent.lng }) || { lat: 37.5665, lng: 126.978 });
+  addrEl.textContent = '주소 확인 중…';
+  dlg.showModal();
+  if (pickMap) { pickMap.destroy(); pickMap = null; }
+  pickMap = new nm.Map('mapBox', {
+    center: new nm.LatLng(start.lat, start.lng),
+    zoom: center && center.lat ? 18 : 16,
+    zoomControl: true,
+    zoomControlOptions: { position: nm.Position.TOP_RIGHT },
+    mapDataControl: false,
+    scaleControl: false,
+  });
+  let address = '';
+  let seq = 0;
+  const update = async () => {
+    const my = ++seq;
+    addrEl.textContent = '주소 확인 중…';
+    const a = await reverseGeocode(pickMap.getCenter());
+    if (my !== seq) return;
+    address = a;
+    addrEl.textContent = a || '주소를 알 수 없는 곳이에요 (위치는 그대로 저장돼요)';
+  };
+  nm.Event.addListener(pickMap, 'idle', update);
+  update();
+
+  return new Promise((resolve) => {
+    const done = (v) => {
+      $('#btnMapOk').onclick = null;
+      $('#btnMapClose').onclick = null;
+      $('#btnMapHere').onclick = null;
+      dlg.removeEventListener('cancel', onCancel);
+      if (dlg.open) dlg.close();
+      resolve(v);
+    };
+    const onCancel = (e) => { e.preventDefault(); done(null); };
+    dlg.addEventListener('cancel', onCancel);
+    $('#btnMapClose').onclick = () => done(null);
+    $('#btnMapOk').onclick = () => {
+      const c = pickMap.getCenter();
+      done({ lat: c.lat(), lng: c.lng(), address });
+    };
+    $('#btnMapHere').onclick = async () => {
+      try {
+        const p = await getPosition();
+        pickMap.setCenter(new nm.LatLng(p.lat, p.lng));
+      } catch (e) { toast(e.message); }
+    };
+  });
+}
+
+/** 지도에서 고른 곳을 시트에 적을 주소 글자로: 도로명주소 + 입력한 이름(있으면) */
+function pinnedText(pin, typed) {
+  typed = String(typed || '').trim();
+  if (pin.address && typed && !pin.address.includes(typed) && !typed.includes(pin.address)) return `${pin.address} ${typed}`;
+  return pin.address || typed || `지도 위치 (${pin.lat.toFixed(5)}, ${pin.lng.toFixed(5)})`;
 }
 
 function getPosition() {
@@ -860,6 +975,15 @@ function bind() {
       showAcademy();
     } catch (e) { toast(e.message, { ms: 6000 }); }
   });
+  $('#btnAcademyMap').addEventListener('click', async () => {
+    try {
+      const pin = await pickOnMap({ title: '학원 위치', center: academyDraft });
+      if (!pin) return;
+      academyDraft = { addr: pinnedText(pin, f.academyAddr.value), lat: pin.lat, lng: pin.lng };
+      f.academyAddr.value = academyDraft.addr;
+      showAcademy();
+    } catch (e) { toast(e.message, { ms: 7000 }); }
+  });
   $('#btnTest').addEventListener('click', async () => {
     try { const d = await api('list'); toast(`✓ 연결 성공 — 학생 ${d.students.length}명`); } catch (e) { toast(e.message, { ms: 6000 }); }
   });
@@ -972,27 +1096,50 @@ function bindAddressEditor() {
     try {
       const p = await findPlace(q);
       if (!p) return;                            // 후보 고르기를 취소 → 다시 입력
-      if (p.none) { say(`"${q}"(으)로 찾지 못했어요. ${p.hint || ''}`); return; }
+      if (p.none) { say(`"${q}"(으)로 찾지 못했어요. ${p.hint || ''}\n아래 [지도에서 위치 직접 고르기]로 정확한 곳을 찍을 수도 있어요.`); return; }
       found = p;
       dlg.close();
-      const fn = fieldName(editMode);
-      const now = editMode === 'up' ? (editing.upDest || '(없음)') : (editing.dest || '(없음)');
-      $('#confirmTitle').textContent = `스프레드시트의 ${fn}도 바꿀까요?`;
-      $('#confirmSheet').textContent = `네, 시트 ${fn}도 바꿀게요`;
-      $('#confirmToday').textContent = `아니요, 오늘 ${LABEL[editMode]}에만 쓸게요`;
-      $('#confirmText').innerHTML = `
-        <b>${esc(editing.name)}</b>
-        <span class="hint">시트 ${fn}</span><span>${esc(now)}</span>
-        <span class="hint">새 주소</span><span class="new">${esc(found.dest)}</span>
-        ${editMode === 'up' ? '<span class="hint full">하원 목적지(집)는 그대로예요.</span>' : ''}
-        ${mapLink('📍 지도에서 위치 확인', editing.name, found.lat, found.lng, found.dest)}`;
-      confirmDlg.returnValue = '';
-      confirmDlg.showModal();
+      showConfirm();
     } catch (err) {
       say(err.message);
     } finally {
       applyBtn.disabled = false;
       applyBtn.textContent = '주소 확인';
+    }
+  });
+
+  function showConfirm() {
+    const fn = fieldName(editMode);
+    const now = editMode === 'up' ? (editing.upDest || '(없음)') : (editing.dest || '(없음)');
+    $('#confirmTitle').textContent = `스프레드시트의 ${fn}도 바꿀까요?`;
+    $('#confirmSheet').textContent = `네, 시트 ${fn}도 바꿀게요`;
+    $('#confirmToday').textContent = `아니요, 오늘 ${LABEL[editMode]}에만 쓸게요`;
+    $('#confirmText').innerHTML = `
+      <b>${esc(editing.name)}</b>
+      <span class="hint">시트 ${fn}</span><span>${esc(now)}</span>
+      <span class="hint">새 주소</span><span class="new">${esc(found.dest)}</span>
+      ${editMode === 'up' ? '<span class="hint full">하원 목적지(집)는 그대로예요.</span>' : ''}
+      ${mapLink('📍 지도에서 위치 확인', editing.name, found.lat, found.lng, found.dest)}`;
+    confirmDlg.returnValue = '';
+    confirmDlg.showModal();
+  }
+
+  // 지도에서 직접 고르기 → 핀 위치 그대로 확인창으로
+  $('#btnAddrMap').addEventListener('click', async () => {
+    if (!editing) return;
+    const now = eff(editing, editMode);
+    const typed = form.addr.value.trim();
+    try {
+      const pin = await pickOnMap({
+        title: `${editing.name} · ${editMode === 'up' ? '등원 때 태울 곳' : '하원 목적지'}`,
+        center: now.lat != null ? now : null,
+      });
+      if (!pin) return;
+      found = { dest: pinnedText(pin, typed), lat: pin.lat, lng: pin.lng };
+      dlg.close();
+      showConfirm();
+    } catch (err) {
+      say(err.message);
     }
   });
 
@@ -1231,6 +1378,7 @@ function bindNewStudent() {
   $('#studentList').addEventListener('click', (e) => {
     if (!e.target.closest('[data-add]')) return;
     form.reset();
+    for (const k of Object.keys(pinned)) delete pinned[k];
     form.boarded.checked = true;
     $('#newTitle').textContent = S.settings.sheet ? `${S.settings.sheet} 학생 추가` : '학생 추가';
     $('#newBoardLabel').textContent = LABEL[addrM()];
@@ -1238,6 +1386,23 @@ function bindNewStudent() {
     dlg.showModal();
     form.name.focus();
   });
+
+  // 🗺 지도: 고른 위치를 기억해 두고, 저장할 때 그 칸 글자가 그대로면 주소 검색 없이 그 좌표를 씀
+  const pinned = {};
+  form.querySelectorAll('[data-map-for]').forEach((b) => b.addEventListener('click', async () => {
+    const field = b.dataset.mapFor;
+    try {
+      const pin = await pickOnMap({ title: field === 'dest' ? '하원 목적지 (집)' : '등원지', center: pinned[field] || null });
+      if (!pin) return;
+      const text = pinnedText(pin, form[field].value);
+      form[field].value = text;
+      pinned[field] = { text, lat: pin.lat, lng: pin.lng };
+    } catch (err) {
+      say(err.message);
+    }
+  }));
+  const usePinned = (field, value) => (pinned[field] && pinned[field].text === value
+    ? { dest: value, lat: pinned[field].lat, lng: pinned[field].lng } : null);
 
   // Enter → 다음 칸으로
   form.name.addEventListener('keydown', (e) => {
@@ -1259,12 +1424,12 @@ function bindNewStudent() {
     btn.textContent = '주소 찾는 중…';
     say('');
     try {
-      const point = await findPlace(dest);
+      const point = usePinned('dest', dest) || await findPlace(dest);
       if (!point) return;
       if (point.none) { say(`목적지 "${dest}"(을)를 찾지 못했어요. ${point.hint || ''}`); form.dest.focus(); return; }
       let up = null;
       if (upDest) {
-        up = await findPlace(upDest);
+        up = usePinned('upDest', upDest) || await findPlace(upDest);
         if (!up) return;
         if (up.none) { say(`등원지 "${upDest}"(을)를 찾지 못했어요. 비워 두면 목적지(집)에서 태워요. ${up.hint || ''}`); form.upDest.focus(); return; }
       }

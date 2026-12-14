@@ -93,6 +93,7 @@
         <div class="row">
           <input name="academyAddr" placeholder="학원 주소">
           <button type="button" id="btnFindAcademy" class="chip">찾기</button>
+          <button type="button" id="btnAcademyMap" class="chip" aria-label="학원 위치를 지도에서 고르기">🗺</button>
         </div>
         <small id="academyInfo" class="hint"></small>
         <label class="check"><input type="checkbox" name="returnToAcademy"> 하원: 마지막에 학원으로 복귀하는 경로로 계산</label>
@@ -128,6 +129,7 @@
       <label><span id="addrLabel">목적지 주소 바꾸기</span>
         <input name="addr" autocomplete="off" enterkeyhint="search" placeholder="도로명주소 (예: 수원시 영통구 광교중앙로 140)">
       </label>
+      <button type="button" id="btnAddrMap" class="ghost map-btn">🗺 지도에서 위치 직접 고르기</button>
       <p id="addrResult" class="hint warn-text" hidden></p>
       <button type="button" id="btnUpClear" class="link" hidden>등원지 지우기 (등원도 집에서 태우기)</button>
       <div class="dlg-actions">
@@ -137,6 +139,23 @@
       </div>
       <button type="button" id="btnStuDelete" class="link danger-link">이 학생 삭제</button>
     </form>
+  </dialog>
+
+  <dialog id="dlgMap" class="map-dialog">
+    <div class="map-head">
+      <b id="mapTitle">지도에서 위치 고르기</b>
+      <button type="button" class="icon" id="btnMapClose" aria-label="닫기">✕</button>
+    </div>
+    <div class="map-wrap">
+      <div id="mapBox"></div>
+      <div class="map-pin" aria-hidden="true"></div>
+      <button type="button" id="btnMapHere" class="map-here" aria-label="내 위치로">◎</button>
+    </div>
+    <div class="map-foot">
+      <p class="hint">지도를 움직여 <b>핀 끝</b>을 내릴·태울 곳에 맞추세요.</p>
+      <p id="mapAddr" class="map-addr">주소 확인 중…</p>
+      <button type="button" id="btnMapOk" class="primary">이 위치로 할게요</button>
+    </div>
   </dialog>
 
   <dialog id="dlgPick">
@@ -180,10 +199,16 @@
         <input name="name" autocomplete="off" maxlength="30" enterkeyhint="next" placeholder="예: 김민수">
       </label>
       <label>하원 목적지 (집)
-        <input name="dest" autocomplete="off" enterkeyhint="next" placeholder="도로명주소 (예: 수원시 영통구 광교중앙로 140)">
+        <div class="row">
+          <input name="dest" autocomplete="off" enterkeyhint="next" placeholder="도로명주소 또는 아파트 이름">
+          <button type="button" class="chip" data-map-for="dest" aria-label="하원 목적지를 지도에서 고르기">🗺 지도</button>
+        </div>
       </label>
       <label><span>등원지 <small class="hint">선택 · 비우면 집에서 태워요</small></span>
-        <input name="upDest" autocomplete="off" enterkeyhint="done" placeholder="예: OO초등학교 정문 주소">
+        <div class="row">
+          <input name="upDest" autocomplete="off" enterkeyhint="done" placeholder="예: OO초등학교 정문">
+          <button type="button" class="chip" data-map-for="upDest" aria-label="등원지를 지도에서 고르기">🗺 지도</button>
+        </div>
       </label>
       <label class="check"><input type="checkbox" name="boarded" checked> <span>오늘 <span id="newBoardLabel">하원</span> 타는 학생으로 체크</span></label>
       <p id="newResult" class="hint warn-text" hidden></p>
