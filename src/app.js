@@ -283,7 +283,10 @@ function loadNaverMaps() {
     // 키나 등록된 사이트 주소가 맞지 않으면 네이버가 이 함수를 부름
     window.navermap_authFailure = () => {
       naverLoading = null;
-      toast('네이버 지도 인증에 실패했어요. 네이버 클라우드 Maps 애플리케이션에 이 사이트 주소가 등록돼 있는지 확인하세요.', { ms: 8000 });
+      const msg = '네이버 지도 인증에 실패했어요. 네이버 클라우드 Maps 애플리케이션에 이 사이트 주소가 등록돼 있는지 확인하세요.';
+      const el = document.getElementById('mapAddr');
+      if (el && document.getElementById('dlgMap').open) el.textContent = msg;   // 지도 창이 토스트를 가림
+      toast(msg, { ms: 8000 });
     };
     const sc = document.createElement('script');
     sc.src = `https://oapi.map.naver.com/openapi/v3/maps.js?ncpKeyId=${encodeURIComponent(NAVER_MAP_KEY)}&submodules=geocoder`;
@@ -305,7 +308,8 @@ function reverseGeocode(latlng) {
         orders: [svc.OrderType.ROAD_ADDR, svc.OrderType.ADDR].join(','),
       }, (status, res) => {
         if (status !== svc.Status.OK || !res || !res.v2 || !res.v2.address) return resolve('');
-        resolve(res.v2.address.roadAddress || res.v2.address.jibunAddress || '');
+        const a = res.v2.address.roadAddress || res.v2.address.jibunAddress || '';
+        resolve(a.replace(/\s+/g, ' ').trim());
       });
     } catch { resolve(''); }
   });

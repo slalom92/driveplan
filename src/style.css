@@ -64,7 +64,9 @@ body[data-mode="mix"] #formNew .check input { accent-color: #b98a00; }
 .map-head { display: flex; align-items: center; gap: 8px; padding: calc(env(safe-area-inset-top) + 10px) 12px 10px 16px; background: var(--bus); color: var(--bus-ink); }
 .map-head b { flex: 1; font-size: 18px; }
 .map-wrap { position: relative; flex: 1; min-height: 0; background: #e8e6e0; }
-#mapBox { position: absolute; inset: 0; }
+/* 네이버 지도가 #mapBox에 position:relative를 직접 넣으므로, 크기는 바깥 칸(.map-fill)이 정함 */
+.map-fill { position: absolute; inset: 0; }
+#mapBox { width: 100%; height: 100%; }
 .map-pin { position: absolute; left: 50%; top: 50%; width: 34px; height: 34px; margin: -34px 0 0 -17px; pointer-events: none; z-index: 5; }
 .map-pin::before { content: ''; position: absolute; inset: 0; background: var(--danger); border-radius: 50% 50% 50% 0; transform: rotate(-45deg); box-shadow: 0 3px 8px rgba(0,0,0,.35); }
 .map-pin::after { content: ''; position: absolute; left: 11px; top: 9px; width: 12px; height: 12px; border-radius: 50%; background: #fff; }
