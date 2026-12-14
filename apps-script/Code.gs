@@ -447,9 +447,10 @@ function deleteStudent_(p) {
 /*
  * 찾는 순서 (키가 있는 것만 사용)
  *  1) 카카오 주소 검색 — 도로명/지번 주소. 뒤에 붙은 동·호수는 하나씩 떼어내며 다시 찾음
+ *  ※ 네이버 검색 키가 있으면 네이버 지역 검색(네이버지도 장소)을 가장 먼저 씀
  *  2) 장소 이름 검색 — 아파트·학교·건물 이름 ("호반베르디움6차", "OO초등학교")
- *     · 카카오 장소 검색: 기준 위치(학원 또는 현재 위치) 주변 20km 안을 먼저 찾음
  *     · 네이버 지역 검색: 위치 지정이 안 돼서 "화성시 호반베르디움6차"처럼 학원이 있는 시·군·구 이름을 붙여 먼저 찾음
+ *     · 카카오 장소 검색: 기준 위치(학원 또는 현재 위치) 주변 20km 안을 먼저 찾음
  *     · 띄어쓰기를 바꿔 다시 찾음: "호반베르디움6차" ↔ "호반베르디움 6차", 끝에 "아파트" 붙이기
  *     · 결과는 기준 위치에서 가까운 순으로 정렬
  *  3) 그래도 못 찾으면 구글 지오코더 (아파트·건물 이름은 잘 못 찾음)
@@ -551,8 +552,7 @@ function searchPlaces_(q, firstOnly) {
     queryVariants_(c).forEach(function (v) { if (kws.indexOf(v) < 0) kws.push(v); });
   });
 
-  if (key) {
-    // 1) 주소
+  const kakaoAddress = function () {
     const cands = addressCandidates_(q).filter(function (c) { return /\d/.test(c) && /\s/.test(c); });
     for (let i = 0; i < cands.length && !enough(1); i++) {
       (kakaoGet_('address', { query: cands[i], size: 3 }, key) || []).forEach(function (d) {
@@ -564,36 +564,48 @@ function searchPlaces_(q, firstOnly) {
         });
       });
     }
-    // 2) 장소 이름 (기준 위치 근처 먼저 → 전국)
-    if (!enough(1) || !firstOnly) {
-      const maxTries = firstOnly ? 6 : 10;      // 한 범위(근처/전국)마다 시도하는 검색어 수
-      const scopes = NEAR_ ? [{ x: NEAR_.lng, y: NEAR_.lat, radius: 20000 }, null] : [null];
-      for (let s = 0; s < scopes.length && !enough(firstOnly ? 1 : 6); s++) {
-        for (let i = 0; i < kws.length && i < maxTries && !enough(firstOnly ? 1 : 6); i++) {
-          const params = { query: kws[i], size: firstOnly ? 1 : 8 };
-          if (scopes[s]) Object.assign(params, scopes[s]);
-          (kakaoGet_('keyword', params, key) || []).forEach(function (d) {
-            push({
-              label: d.place_name,
-              address: d.road_address_name || d.address_name,
-              lat: Number(d.y), lng: Number(d.x), src: 'place',
-            });
+  };
+  // 카카오 장소: 기준 위치 근처 먼저 → 전국
+  const kakaoPlaces = function () {
+    const maxTries = firstOnly ? 6 : 10;      // 한 범위(근처/전국)마다 시도하는 검색어 수
+    const scopes = NEAR_ ? [{ x: NEAR_.lng, y: NEAR_.lat, radius: 20000 }, null] : [null];
+    for (let s = 0; s < scopes.length && !enough(firstOnly ? 1 : 6); s++) {
+      for (let i = 0; i < kws.length && i < maxTries && !enough(firstOnly ? 1 : 6); i++) {
+        const params = { query: kws[i], size: firstOnly ? 1 : 8 };
+        if (scopes[s]) Object.assign(params, scopes[s]);
+        (kakaoGet_('keyword', params, key) || []).forEach(function (d) {
+          push({
+            label: d.place_name,
+            address: d.road_address_name || d.address_name,
+            lat: Number(d.y), lng: Number(d.x), src: 'place',
           });
-        }
+        });
       }
     }
-  }
-
-  // 2-2) 네이버 지역 검색 (카카오로 못 찾았거나, 후보를 더 보여줄 때)
-  if (naver && (!out.length || (!firstOnly && out.length < 4))) {
+  };
+  // 네이버 지역 검색: 위치 지정이 안 되므로 학원이 있는 시·군·구 이름을 붙여 먼저 찾음
+  const naverPlaces = function () {
     const area = NEAR_ && NEAR_.area;
+    // 검색어에 이미 지역(시·도, 시·군·구)이 들어 있으면 붙이지 않음
+    const hasRegion = /(^|\s)[가-힣]+(시|군|구|도)(\s|$)/.test(q) ||
+      /^(서울|부산|대구|인천|광주|대전|울산|세종|경기|강원|충북|충남|충청|전북|전남|전라|경북|경남|경상|제주)/.test(q);
     const nq = [];
-    kws.forEach(function (v) { if (area && v.indexOf(area) < 0) nq.push(area + ' ' + v); });
+    kws.forEach(function (v) { if (area && !hasRegion && v.indexOf(area) < 0) nq.push(area + ' ' + v); });
     kws.forEach(function (v) { nq.push(v); });
     const tries = firstOnly ? 4 : 6;
     for (let i = 0; i < nq.length && i < tries && !enough(firstOnly ? 1 : 6); i++) {
       (naverLocal_(nq[i], naver) || []).forEach(function (it) { push(it); });
     }
+  };
+
+  if (naver) {
+    // 네이버 키가 있으면 네이버(지도) 검색을 먼저, 못 찾으면 카카오 주소·장소 검색
+    naverPlaces();
+    if (key && !enough(1)) kakaoAddress();
+    if (key && !enough(1)) kakaoPlaces();
+  } else if (key) {
+    kakaoAddress();
+    if (!enough(1) || !firstOnly) kakaoPlaces();
   }
 
   // 3) 구글
@@ -611,13 +623,11 @@ function searchPlaces_(q, firstOnly) {
     if (!key && !naver) warn_('카카오나 네이버 검색 키가 없어 아파트·건물 이름으로는 잘 못 찾아요. 도로명주소로 입력하거나 키를 넣어 주세요.');
   }
 
-  // 주소 검색 결과를 먼저, 장소는 가까운 순 (기준 위치가 있을 때)
-  if (NEAR_) {
-    out.sort(function (a, b) {
-      if ((a.src === 'address') !== (b.src === 'address')) return a.src === 'address' ? -1 : 1;
-      return (a.distance || 0) - (b.distance || 0);
-    });
-  }
+  // 순서: 네이버 → 카카오 주소 → 카카오 장소 → 구글, 같은 출처 안에서는 기준 위치에서 가까운 순
+  const rank = { naver: 0, address: 1, place: 2, google: 3 };
+  out.sort(function (a, b) {
+    return (rank[a.src] - rank[b.src]) || (NEAR_ ? (a.distance || 0) - (b.distance || 0) : 0);
+  });
   return out.slice(0, 8);
 }
 

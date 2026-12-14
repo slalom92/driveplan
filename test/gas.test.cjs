@@ -201,3 +201,20 @@ r = post({ action: 'search', token: 'tok', q: '호반베르디움6차' });
 assert.equal(r.engine, 'google'); console.log('키 없음 안내:', r.warnings[0]);
 props.KAKAO_REST_KEY = 'k';
 console.log('네이버 검색 테스트 통과');
+
+// ───── 카카오·네이버 키가 둘 다 있으면 네이버 먼저 ─────
+props.NAVER_HUB_ID = 'id'; props.NAVER_HUB_SECRET = 'sec';
+fetches.length = 0;
+r = post({ action: 'search', token: 'tok', q: '호반베르디움6차', near: { lat: 37.2, lng: 127.07, area: '화성시' } });
+assert.equal(r.engine, 'kakao+naver'); assert.equal(r.results[0].src, 'naver');
+console.log('둘 다 있을 때:', r.results.map((x) => `${x.src}:${x.label}`).join(', '));
+assert.ok(fetches[0].includes('naverapihub'), '첫 요청이 네이버여야 함');
+fetches.length = 0;
+r = post({ action: 'geocode', token: 'tok', q: '호반베르디움6차', near: { lat: 37.2, lng: 127.07, area: '화성시' } });
+assert.equal(r.point.lat, 37.2); assert.ok(!fetches.some((u) => u.includes('dapi.kakao.com')), '네이버에서 찾았으면 카카오는 안 부름');
+fetches.length = 0;
+r = post({ action: 'search', token: 'tok', q: '서울 중구 세종대로 110', near: { lat: 37.2, lng: 127.07, area: '화성시' } });   // 네이버에 없으면 카카오 주소
+assert.equal(r.results[0].src, 'address'); assert.ok(!fetches.some((u) => decodeURIComponent(u).includes('화성시 서울')), '지역이 들어 있는 검색어에는 시·군·구를 안 붙임');
+console.log('네이버에 없는 도로명주소 → 카카오:', r.results[0].dest);
+delete props.NAVER_HUB_ID; delete props.NAVER_HUB_SECRET;
+console.log('네이버 우선 테스트 통과');
