@@ -129,7 +129,10 @@
       <label><span id="addrLabel">하원지 주소 바꾸기</span>
         <input name="addr" autocomplete="off" enterkeyhint="search" placeholder="도로명주소 (예: 수원시 영통구 광교중앙로 140)">
       </label>
-      <button type="button" id="btnAddrMap" class="ghost map-btn">🗺 지도에서 위치 직접 고르기</button>
+      <div class="addr-tools">
+        <button type="button" id="btnAddrHere" class="ghost map-btn">📍 현재 위치로</button>
+        <button type="button" id="btnAddrMap" class="ghost map-btn">🗺 지도에서 고르기</button>
+      </div>
       <p id="addrResult" class="hint warn-text" hidden></p>
       <button type="button" id="btnUpClear" class="link" hidden>등원지 지우기 (등원도 집에서 태우기)</button>
       <div class="dlg-actions">
@@ -201,12 +204,14 @@
       <label>하원지 (집)
         <div class="row">
           <input name="dest" autocomplete="off" enterkeyhint="next" placeholder="도로명주소 또는 아파트 이름">
+          <button type="button" class="chip" data-here-for="dest" aria-label="하원지를 현재 위치로">📍 현재</button>
           <button type="button" class="chip" data-map-for="dest" aria-label="하원지를 지도에서 고르기">🗺 지도</button>
         </div>
       </label>
       <label><span>등원지 <small class="hint">선택 · 비우면 집에서 태워요</small></span>
         <div class="row">
           <input name="upDest" autocomplete="off" enterkeyhint="done" placeholder="예: OO초등학교 정문">
+          <button type="button" class="chip" data-here-for="upDest" aria-label="등원지를 현재 위치로">📍 현재</button>
           <button type="button" class="chip" data-map-for="upDest" aria-label="등원지를 지도에서 고르기">🗺 지도</button>
         </div>
       </label>

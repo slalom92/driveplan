@@ -385,6 +385,67 @@ async function pickOnMap({ title = '지도에서 위치 고르기', center = nul
   });
 }
 
+/**
+ * 주소 등록용 현재 위치: 캐시 없이 GPS를 새로 받고, 정확도가 좋아질 때까지 최대 maxWait 동안 기다림
+ * → { lat, lng, accuracy(m) }
+ */
+function getAccuratePosition({ want = 20, maxWait = 8000 } = {}) {
+  return new Promise((resolve, reject) => {
+    if (!navigator.geolocation) return reject(new Error('이 브라우저는 위치를 지원하지 않아요.'));
+    let best = null;
+    let id = null;
+    const finish = () => {
+      if (id != null) navigator.geolocation.clearWatch(id);
+      clearTimeout(timer);
+      if (best) resolve(best);
+      else reject(new Error('현재 위치를 가져오지 못했어요. 하늘이 보이는 곳에서 다시 해 보세요.'));
+    };
+    const timer = setTimeout(finish, maxWait);
+    id = navigator.geolocation.watchPosition(
+      (p) => {
+        const cur = { lat: p.coords.latitude, lng: p.coords.longitude, accuracy: Math.round(p.coords.accuracy || 9999) };
+        if (!best || cur.accuracy < best.accuracy) best = cur;
+        if (best.accuracy <= want) finish();
+      },
+      (e) => {
+        if (e.code === 1) {
+          if (id != null) navigator.geolocation.clearWatch(id);
+          clearTimeout(timer);
+          reject(new Error('위치 권한이 꺼져 있어요. 브라우저(또는 폰) 설정에서 이 사이트의 위치 권한을 허용하세요.'));
+        }
+      },
+      { enableHighAccuracy: true, timeout: maxWait, maximumAge: 0 }
+    );
+  });
+}
+
+/** 좌표 → 도로명주소 (네이버 지도 키가 없거나 실패하면 '') */
+async function addressAt(lat, lng) {
+  try {
+    await loadNaverMaps();
+    return await reverseGeocode(new window.naver.maps.LatLng(lat, lng));
+  } catch { return ''; }
+}
+
+/**
+ * "현재 위치로": GPS 위치를 받아 주소까지 붙여 줌 → { lat, lng, address, accuracy } | null(취소)
+ * 정확도가 나쁘면(50m 초과) 그 위치를 가운데 둔 지도를 띄워 핀을 직접 맞추게 함
+ */
+async function pinFromHere(say, title) {
+  say('현재 위치 확인 중… (몇 초 걸릴 수 있어요)');
+  const pos = await getAccuratePosition();
+  if (pos.accuracy > 50 && NAVER_MAP_KEY) {
+    say('');
+    toast(`위치 오차가 커요(약 ±${pos.accuracy}m). 지도에서 핀을 정확히 맞춰 주세요.`, { ms: 5000 });
+    const pin = await pickOnMap({ title: `${title} · 현재 위치 근처`, center: pos });
+    return pin && { ...pin, accuracy: pos.accuracy };
+  }
+  say('주소 확인 중…');
+  const address = await addressAt(pos.lat, pos.lng);
+  say('');
+  return { lat: pos.lat, lng: pos.lng, address, accuracy: pos.accuracy };
+}
+
 /** 지도에서 고른 곳을 시트에 적을 주소 글자로: 도로명주소 + 입력한 이름(있으면) */
 function pinnedText(pin, typed) {
   typed = String(typed || '').trim();
@@ -1138,11 +1199,37 @@ function bindAddressEditor() {
     confirmDlg.showModal();
   }
 
+  // 입력칸에 적은 덧붙일 이름(예: '정문'). 오늘만 주소가 미리 채워진 그대로면 무시
+  const typedExtra = () => {
+    const v = form.addr.value.trim();
+    const o = overrideOf(editing, editMode);
+    return o && v === o.dest ? '' : v;
+  };
+
+  // 현재 위치로 → GPS 위치(+주소) 그대로 확인창으로
+  $('#btnAddrHere').addEventListener('click', async (e) => {
+    if (!editing) return;
+    const b = e.currentTarget;
+    b.disabled = true;
+    try {
+      const pin = await pinFromHere(say, `${editing.name} · ${editMode === 'up' ? '등원 때 태울 곳' : '하원지'}`);
+      if (!pin) return;
+      found = { dest: pinnedText(pin, typedExtra()), lat: pin.lat, lng: pin.lng };
+      dlg.close();
+      showConfirm();
+      if (pin.accuracy) toast(`현재 위치 오차 약 ±${pin.accuracy}m · [📍 지도에서 위치 확인]으로 확인할 수 있어요.`, { ms: 5000 });
+    } catch (err) {
+      say(err.message);
+    } finally {
+      b.disabled = false;
+    }
+  });
+
   // 지도에서 직접 고르기 → 핀 위치 그대로 확인창으로
   $('#btnAddrMap').addEventListener('click', async () => {
     if (!editing) return;
     const now = eff(editing, editMode);
-    const typed = form.addr.value.trim();
+    const typed = typedExtra();
     try {
       const pin = await pickOnMap({
         title: `${editing.name} · ${editMode === 'up' ? '등원 때 태울 곳' : '하원지'}`,
@@ -1413,6 +1500,23 @@ function bindNewStudent() {
       pinned[field] = { text, lat: pin.lat, lng: pin.lng };
     } catch (err) {
       say(err.message);
+    }
+  }));
+  // 📍 현재: 지금 서 있는 곳을 그 칸의 주소로 (좌표도 기억해 두었다가 저장할 때 그대로 씀)
+  form.querySelectorAll('[data-here-for]').forEach((b) => b.addEventListener('click', async () => {
+    const field = b.dataset.hereFor;
+    b.disabled = true;
+    try {
+      const pin = await pinFromHere(say, field === 'dest' ? '하원지 (집)' : '등원지');
+      if (!pin) return;
+      const text = pinnedText(pin, form[field].value);
+      form[field].value = text;
+      pinned[field] = { text, lat: pin.lat, lng: pin.lng };
+      say(`현재 위치를 넣었어요 (오차 약 ±${pin.accuracy}m).`);
+    } catch (err) {
+      say(err.message);
+    } finally {
+      b.disabled = false;
     }
   }));
   const usePinned = (field, value) => (pinned[field] && pinned[field].text === value

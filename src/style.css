@@ -53,6 +53,9 @@ body[data-mode="mix"] #formNew .check input { accent-color: #b98a00; }
 .stop .info i.k.up { background: #57d68d; color: #10301d; }
 .warn-tag { background: color-mix(in srgb, var(--danger) 20%, var(--card)) !important; color: var(--danger); }
 .map-btn { min-height: 44px; font-size: 15px; }
+.addr-tools { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.addr-tools .map-btn { min-width: 0; padding: 0 8px; }
+#formNew .row .chip { white-space: nowrap; }
 #formNew .row, #formNew .row input { min-width: 0; }
 #formNew .row { display: flex; gap: 8px; }
 #formNew .row input { flex: 1; width: 0; }
