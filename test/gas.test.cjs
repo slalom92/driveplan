@@ -359,3 +359,14 @@ console.log('등원지 지우기 테스트 통과');
   assert.deepEqual({ ...q.today }, { up: false, down: false }, '다른 지점 기록은 안 섞임');
   console.log('오늘 저장 여부 테스트 통과');
 }
+
+// 전체 학생 보기
+{
+  const q = post({ action: 'list', token: 'tok', sheet: '__all__' });
+  assert.ok(q.ok, q.error); assert.equal(q.sheet, '__all__');
+  assert.ok(q.students.length > 3 && q.students.every((s) => s.sheet && q.sheets.includes(s.sheet)), '학생마다 탭 이름');
+  assert.ok(new Set(q.students.map((s) => s.sheet)).size >= 2);
+  assert.ok(q.todayBy && Object.keys(q.todayBy).length === q.sheets.length);
+  assert.ok(!q.sheets.includes('운행기록') && !q.sheets.includes('삭제된 학생'));
+  console.log('전체 학생 테스트 통과', q.sheets.join(','), q.students.length + '명');
+}

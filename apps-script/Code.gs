@@ -59,7 +59,7 @@ function doPost(e) {
     setNear_(body.near);                  // 주소 검색 때 이 근처를 먼저 찾음
     let result;
     switch (body.action) {
-      case 'list':    result = listStudents_(body.sheet); break;
+      case 'list':    result = body.sheet === ALL_SHEETS ? listAll_() : listStudents_(body.sheet); break;
       case 'save':    result = saveBoarding_(body.checked, body.sheet, body.mode); break;
       case 'updateDest': result = updateDest_(body); break;
       case 'addStudent': result = addStudent_(body); break;
@@ -332,6 +332,22 @@ function listStudents_(sheetName) {
     date: today_(),
     updatedAt: new Date().toISOString(),
   };
+}
+
+/** 웹앱의 '전체 학생' 보기: 모든 지점(반) 탭의 학생을 한 목록으로. 학생마다 sheet(탭 이름)가 붙음 */
+const ALL_SHEETS = '__all__';
+function listAll_() {
+  const ss = getSpreadsheet_();
+  const tabs = branchSheets_(ss).map(function (x) { return x.getName(); });
+  const students = [], todayBy = {};
+  let hasUpDest = false;
+  tabs.forEach(function (name) {
+    const r = listStudents_(name);
+    r.students.forEach(function (s) { s.sheet = r.sheet; students.push(s); });
+    todayBy[r.sheet] = r.today;
+    if (r.hasUpDest) hasUpDest = true;
+  });
+  return { sheet: ALL_SHEETS, sheets: tabs, hasUpDest: hasUpDest, students: students, todayBy: todayBy, date: today_(), updatedAt: new Date().toISOString() };
 }
 
 function today_() {

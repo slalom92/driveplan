@@ -55,7 +55,9 @@ const saveLocal = () => {
 };
 
 /* ───────── 모드(등원 / 함께 / 하원) ───────── */
-const mode = () => (['up', 'down', 'mix'].includes(S.settings.mode) ? S.settings.mode : 'down');
+// 함께 모드는 잠시 숨김: MIX_ENABLED를 true로 바꾸고 index.html의 '함께' 버튼에서 hidden을 지우면 다시 켜짐
+const MIX_ENABLED = false;
+const mode = () => (['up', 'down'].concat(MIX_ENABLED ? ['mix'] : []).includes(S.settings.mode) ? S.settings.mode : 'down');
 const isUp = () => mode() === 'up';
 const isMix = () => mode() === 'mix';
 /** 주소·'오늘만' 주소를 볼 때의 기준 (함께 모드는 집 주소 기준) */
@@ -71,7 +73,13 @@ const boardedOf = (s, m = mode()) => (m === 'up' ? !!s.boardedUp : !!s.boarded);
 /* ───────── 도우미 ───────── */
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const keyOf = (s) => `${s.row}|${s.name}`;
+/** 전체 학생 보기: 모든 탭의 학생을 한 목록으로 (지점 선택의 '전체 학생') */
+const ALL = '__all__';
+const isAll = () => S.settings.sheet === ALL;
+/** 학생이 들어 있는 실제 시트 탭 (전체 보기에서는 학생마다 다름) */
+const sheetOf = (s) => (s && s.sheet) || (isAll() ? '' : S.settings.sheet);
+/** 학생 키: 행|이름 (전체 보기에서는 탭이 달라도 겹치지 않게 |@탭 을 붙임) */
+const keyOf = (s) => (s.sheet ? `${s.row}|${s.name}|@${s.sheet}` : `${s.row}|${s.name}`);
 
 /* ───────── 주소: 시트 주소 + 오늘만 주소 ───────── */
 const todayStr = () => {
@@ -548,12 +556,15 @@ function rollDay() {
   for (const k of Object.keys(S.savedToday)) if (S.savedToday[k].date !== S.day) delete S.savedToday[k];
   return true;
 }
+/** 학생 한 명의 기본 체크 (그 학생이 속한 탭의 오늘 저장 여부로 판단) */
+function defaultOn(s, m) {
+  const t = todayOf(sheetOf(s));
+  if (m === 'up') return t.up ? !!s.boardedUp : true;
+  if (t.down) return !!s.boarded;
+  return t.up ? !!s.boardedUp : false;
+}
 function defaultChecks(m) {
-  const t = todayOf();
-  const keys = (pred) => new Set(S.students.filter(pred).map(keyOf));
-  if (m === 'up') return t.up ? keys((s) => s.boardedUp) : keys(() => true);
-  if (t.down) return keys((s) => s.boarded);
-  return t.up ? keys((s) => s.boardedUp) : new Set();
+  return new Set(S.students.filter((s) => defaultOn(s, m)).map(keyOf));
 }
 /** 함께 모드: 기본 체크끼리 겹치면(하원할 아이가 등원에도 체크) 하원을 남김 */
 function resolveMixDefaults() {
@@ -573,6 +584,12 @@ function checkHintText() {
   if (isMix() || !S.students.length) return '';
   const m = mode();
   if (S.dirty[m]) return '';
+  if (isAll()) {
+    const ts = [...new Set(S.students.map(sheetOf))].map((n) => todayOf(n));
+    if (m === 'up') return ts.some((x) => x.up) ? '등원을 저장한 반은 저장한 대로, 아직 안 한 반은 전체를 체크해 두었어요.' : '오늘 첫 등원이라 전체를 체크해 두었어요. 안 타는 아이만 해제하세요.';
+    const n = S.checks.down.size;
+    return n ? `오늘 등원한 아이(하원을 저장한 반은 저장한 대로) ${n}명을 체크해 두었어요.` : '오늘 등원 기록이 없어 체크된 아이가 없어요. 탈 아이를 골라 주세요.';
+  }
   const t = todayOf();
   if (m === 'up') return t.up ? '오늘 저장한 등원 체크예요.' : '오늘 첫 등원이라 전체를 체크해 두었어요. 안 타는 아이만 해제하세요.';
   if (t.down) return '오늘 저장한 하원 체크예요.';
@@ -600,12 +617,15 @@ async function loadStudents({ quiet = false } = {}) {
     S.students = data.students;
     rollDay();
     // 서버(운행기록)가 알려 준 오늘 저장 여부. 이 기기에서 저장한 기록과 합침
-    if (data.today && S.settings.sheet && data.date === localDay()) {
-      const t = todayOf();
-      S.savedToday[S.settings.sheet] = { date: localDay(), up: t.up || !!data.today.up, down: t.down || !!data.today.down };
+    if (data.date === localDay()) {
+      const by = data.todayBy || (data.today && S.settings.sheet && !isAll() ? { [S.settings.sheet]: data.today } : {});
+      for (const [n, x] of Object.entries(by)) {
+        const t = todayOf(n);
+        S.savedToday[n] = { date: localDay(), up: t.up || !!x.up, down: t.down || !!x.down };
+      }
     }
     if (S.settings.sheet) S.cache[S.settings.sheet] = data.students;
-    for (const k of Object.keys(S.cache)) if (!S.sheets.includes(k)) delete S.cache[k];
+    for (const k of Object.keys(S.cache)) if (k !== ALL && !S.sheets.includes(k)) delete S.cache[k];
     renderBranches();
     applyDefaults(!switched);
     saveLocal();
@@ -614,6 +634,7 @@ async function loadStudents({ quiet = false } = {}) {
     if (seq !== loadSeq) return;
     // 저장해 둔 지점 탭이 시트에서 없어졌으면 기본 탭으로 다시 시도
     if (requested && e.message.includes('탭을 찾지 못했')) {
+      if (requested === ALL) toast(`Apps Script가 예전 버전이라 전체 학생을 볼 수 없어요.\n${REDEPLOY}`, { ms: 8000 });
       S.settings.sheet = '';
       saveLocal();
       busy();
@@ -631,7 +652,8 @@ async function loadStudents({ quiet = false } = {}) {
 function renderBranches() {
   const sel = $('#branch');
   sel.hidden = !S.sheets.length;
-  sel.innerHTML = S.sheets.map((n) => `<option${n === S.settings.sheet ? ' selected' : ''}>${esc(n)}</option>`).join('');
+  const opt = (v, label) => `<option value="${esc(v)}"${v === S.settings.sheet ? ' selected' : ''}>${esc(label)}</option>`;
+  sel.innerHTML = (S.sheets.length > 1 ? opt(ALL, '전체 학생') : '') + S.sheets.map((n) => opt(n, n)).join('');
 }
 
 /** 지점을 바꾸면: 기억해 둔 목록을 바로 보여주고, 시트에서 최신 목록을 자동으로 다시 불러옴 */
@@ -692,7 +714,7 @@ function renderStudents() {
     const sep = !isUp() && orig.upDest ? '<span class="badge-sep" title="등원 위치가 따로 있어요">등원 따로</span>' : '';
     return `<li class="stu${on ? ' on' : ''}">
       <label><input type="checkbox" data-key="${esc(k)}"${on ? ' checked' : ''}>
-        <span class="name">${esc(s.name)}${sep}${distText(s)}</span>
+        <span class="name">${esc(s.name)}${sep}${tabBadge(orig)}${distText(s)}</span>
         <span class="dest${s.lat == null ? ' bad' : ''}">${badge}${esc(s.dest || '주소 없음')}${s.lat == null ? ' · 위치 못 찾음' : ''}</span>
       </label><button type="button" class="edit" data-edit="${esc(k)}" aria-label="${esc(s.name)} 수정">수정</button>${map}</li>`;
   }).join('') + (S.sheets.length || S.students.length
@@ -700,6 +722,9 @@ function renderStudents() {
     : '');
   updateCounts();
 }
+
+/** 학생이 속한 시트 탭 이름 (전체 학생 보기에서 표시) */
+const tabBadge = (s) => (s.sheet ? `<span class="badge-tab" title="시트 탭">${esc(s.sheet)}</span>` : '');
 
 /** 함께 모드의 학생 줄: [하원] [등원] 버튼으로 내릴 아이·태울 아이를 고름 */
 function mixRow(orig) {
@@ -716,7 +741,7 @@ function mixRow(orig) {
   }
   const bad = (down && home.lat == null) || (up && pick.lat == null);
   return `<li class="stu mixrow${down ? ' on-down' : ''}${up ? ' on-up' : ''}">
-    <div class="who"><span class="name">${esc(orig.name)}${distText(orig)}</span>
+    <div class="who"><span class="name">${esc(orig.name)}${tabBadge(orig)}${distText(orig)}</span>
       <span class="dest${bad ? ' bad' : ''}">${lines.join('')}</span></div>
     <div class="mix-btns">
       <button type="button" data-mix="down" data-key="${esc(k)}" aria-pressed="${down}">하원</button>
@@ -747,16 +772,23 @@ async function saveBoarding(m = mode()) {
     return [...await saveBoarding('down'), ...await saveBoarding('up')];
   }
   const set = S.checks[m];
-  const list = S.students.filter((s) => set.has(keyOf(s))).map((s) => ({ row: s.row, name: s.name }));
   if (S.oldScript === 'mode' && m === 'up') throw new Error(`Apps Script가 예전 버전이라 등원 체크를 저장하지 못했어요.`);
-  const res = await api('save', { checked: list, sheet: S.settings.sheet, mode: m });
+  // 전체 보기면 탭마다 따로 저장 (탭마다 체크 안 된 학생은 X)
+  const tabs = isAll() ? [...new Set(S.students.map(sheetOf))] : [S.settings.sheet];
+  const done = [];
+  for (const tab of tabs) {
+    const mine = isAll() ? S.students.filter((s) => sheetOf(s) === tab) : S.students;
+    const list = mine.filter((s) => set.has(keyOf(s))).map((s) => ({ row: s.row, name: s.name }));
+    const res = await api('save', { checked: list, sheet: tab, mode: m });
+    mine.forEach((s) => { if (m === 'up') s.boardedUp = set.has(keyOf(s)); else s.boarded = set.has(keyOf(s)); });
+    markSaved(m, res.sheet || tab);
+    done.push({ m, n: list.length, sheet: res.sheet, column: res.column });
+  }
   S.dirty[m] = false;
-  S.students.forEach((s) => { if (m === 'up') s.boardedUp = set.has(keyOf(s)); else s.boarded = set.has(keyOf(s)); });
-  markSaved(m, res.sheet || S.settings.sheet);
   // 등원을 저장하면 하원 기본 체크도 '오늘 등원한 아이'로 바로 맞춤 (하원을 손대지 않았을 때)
-  if (m === 'up' && !S.dirty.down && !todayOf().down) S.checks.down = new Set(set);
+  if (m === 'up' && !S.dirty.down) S.checks.down = defaultChecks('down');
   saveLocal();
-  return [{ m, n: list.length, sheet: res.sheet, column: res.column }];
+  return done;
 }
 
 /* ───────── 경로 만들기 ───────── */
@@ -1190,6 +1222,7 @@ function bindAddressEditor() {
     const o = overrideOf(editing, editMode);
     // 두 주소를 항상 같이 보여줌 (등원 위치와 하원 위치가 다른 학생 확인용)
     const lines = [
+      ...(sheetOf(editing) ? [`반(시트 탭): ${sheetOf(editing)}`] : []),
       `하원지(집): ${editing.dest || '(없음)'}`,
       `등원지: ${editing.upDest || '(없음 — 등원도 집에서 태워요)'}`,
     ];
@@ -1214,7 +1247,7 @@ function bindAddressEditor() {
     if (!confirm(`${editing.name} 학생의 등원지(${editing.upDest})를 지울까요?\n등원 때도 집(${editing.dest || '하원지'})에서 태워요.`)) return;
     busy('등원지 지우는 중…');
     try {
-      const { student } = await api('updateDest', { sheet: S.settings.sheet, mode: 'up', clear: true, row: editing.row, name: editing.name });
+      const { student } = await api('updateDest', { sheet: sheetOf(editing), mode: 'up', clear: true, row: editing.row, name: editing.name });
       Object.assign(editing, student);
       clearOverride(editing, 'up');
       if (S.settings.sheet) S.cache[S.settings.sheet] = S.students;
@@ -1326,7 +1359,7 @@ function bindAddressEditor() {
     nameBtn.textContent = '저장 중…';
     say('');
     try {
-      const payload = { sheet: S.settings.sheet, row: editing.row, name: editing.name, newName };
+      const payload = { sheet: sheetOf(editing), row: editing.row, name: editing.name, newName };
       let res = await api('renameStudent', payload);
       if (res.duplicate) {
         if (!confirm(`'${newName}' 학생이 이미 있어요.\n(${res.existing.join(' / ')})\n그래도 이 이름으로 바꿀까요?`)) { say('같은 이름이 있어서 바꾸지 않았어요.'); return; }
@@ -1352,7 +1385,7 @@ function bindAddressEditor() {
     if (!editing) return;
     dlg.close();
     $('#delTitle').textContent = `${editing.name} 학생을 삭제할까요?`;
-    $('#delText').textContent = `${S.settings.sheet || '시트'}에서 이 학생 줄이 지워져요. 등원·하원 정보가 함께 지워져요.\n하원지: ${editing.dest || '(없음)'}${editing.upDest ? `\n등원지: ${editing.upDest}` : ''}\n\n지운 내용은 시트의 '삭제된 학생' 탭에 보관돼요.`;
+    $('#delText').textContent = `${sheetOf(editing) || '시트'}에서 이 학생 줄이 지워져요. 등원·하원 정보가 함께 지워져요.\n하원지: ${editing.dest || '(없음)'}${editing.upDest ? `\n등원지: ${editing.upDest}` : ''}\n\n지운 내용은 시트의 '삭제된 학생' 탭에 보관돼요.`;
     delDlg.returnValue = '';
     delDlg.showModal();
   });
@@ -1361,7 +1394,7 @@ function bindAddressEditor() {
     const s = editing;
     busy('삭제 중…');
     try {
-      await api('deleteStudent', { sheet: S.settings.sheet, row: s.row, name: s.name });
+      await api('deleteStudent', { sheet: sheetOf(s), row: s.row, name: s.name });
       removeStudentLocally(s);
       toast(`${s.name} 학생을 삭제했어요.`);
     } catch (err) {
@@ -1395,7 +1428,7 @@ function bindAddressEditor() {
       try {
         if (m === 'up' && S.oldScript) throw new Error('알 수 없는 요청');
         const { student } = await api('updateDest', {
-          sheet: S.settings.sheet, mode: m, row: s.row, name: s.name, dest: f.dest, lat: f.lat, lng: f.lng,
+          sheet: sheetOf(s), mode: m, row: s.row, name: s.name, dest: f.dest, lat: f.lat, lng: f.lng,
         });
         Object.assign(s, student);
         clearOverride(s, m);
@@ -1450,7 +1483,9 @@ function renameStudentLocally(s, newName) {
 function removeStudentLocally(s) {
   const sheet = S.settings.sheet;
   const gone = s.row;
+  const tag = s.sheet ? `|@${s.sheet}` : null;      // 전체 보기: 같은 탭의 키만 당김
   const shift = (k) => {
+    if (tag && !k.endsWith(tag)) return k;
     const i = k.indexOf('|');
     const row = Number(k.slice(0, i));
     if (row === gone) return null;
@@ -1465,7 +1500,7 @@ function removeStudentLocally(s) {
       S.overrides[sheet][m] = moved;
     }
   }
-  S.students = S.students.filter((x) => x !== s).map((x) => (x.row > gone ? { ...x, row: x.row - 1 } : x));
+  S.students = S.students.filter((x) => x !== s).map((x) => (x.row > gone && sheetOf(x) === sheetOf(s) ? { ...x, row: x.row - 1 } : x));
   if (sheet) S.cache[sheet] = S.students;
   saveLocal();
   renderStudents();
@@ -1507,12 +1542,13 @@ function distText(s) {
   return `<span class="dist">${d < 1000 ? `${Math.round(d / 10) * 10}m` : `${(d / 1000).toFixed(1)}km`}</span>`;
 }
 
+const tabIndex = (s) => (s.sheet ? S.sheets.indexOf(s.sheet) : 0);
 function sortStudents(list) {
   const by = S.settings.sort;
   const arr = list.slice();
   if (by === 'name') arr.sort((a, b) => a.name.localeCompare(b.name, 'ko') || a.row - b.row);
   else if (by === 'near' && here) arr.sort((a, b) => distanceOf(a) - distanceOf(b) || a.row - b.row);
-  else arr.sort((a, b) => a.row - b.row);
+  else arr.sort((a, b) => tabIndex(a) - tabIndex(b) || a.row - b.row);
   return arr;
 }
 
@@ -1549,7 +1585,10 @@ function bindNewStudent() {
     form.reset();
     for (const k of Object.keys(pinned)) delete pinned[k];
     form.boarded.checked = true;
-    $('#newTitle').textContent = S.settings.sheet ? `${S.settings.sheet} 학생 추가` : '학생 추가';
+    $('#newTitle').textContent = S.settings.sheet && !isAll() ? `${S.settings.sheet} 학생 추가` : '학생 추가';
+    // 전체 보기: 넣을 탭을 고름
+    $('#newSheetRow').hidden = !isAll();
+    form.newSheet.innerHTML = S.sheets.map((n) => `<option>${esc(n)}</option>`).join('');
     $('#newBoardLabel').textContent = LABEL[addrM()];
     say('');
     dlg.showModal();
@@ -1621,7 +1660,7 @@ function bindNewStudent() {
       }
       btn.textContent = '저장 중…';
       const payload = {
-        sheet: S.settings.sheet, mode: m, name, dest: point.dest, lat: point.lat, lng: point.lng,
+        sheet: isAll() ? form.newSheet.value : S.settings.sheet, mode: m, name, dest: point.dest, lat: point.lat, lng: point.lng,
         upDest: up ? up.dest : '', upLat: up && up.lat, upLng: up && up.lng, boarded: form.boarded.checked,
       };
       let res = await api('addStudent', payload);
@@ -1631,10 +1670,11 @@ function bindNewStudent() {
         res = await api('addStudent', { ...payload, allowDuplicate: true });
       }
       const st = res.student;
+      if (isAll()) st.sheet = payload.sheet;
       S.students.push(st);
       if (st.upDest) S.hasUpDest = true;
       if (S.settings.sheet) S.cache[S.settings.sheet] = S.students;
-      if (form.boarded.checked) S.checks[m].add(keyOf(st));
+      if (form.boarded.checked) { S.checks[m].add(keyOf(st)); S.dirty[m] = true; }   // 새로고침해도 체크 유지
       S.search = '';
       $('#search').value = '';
       saveLocal();
@@ -1643,7 +1683,7 @@ function bindNewStudent() {
       const li = document.querySelector(`[data-key="${CSS.escape(keyOf(st))}"]`);
       if (li) li.closest('.stu').scrollIntoView({ block: 'center', behavior: 'smooth' });
       const e2 = eff(st);
-      toast(`${esc(st.name)} 학생을 ${esc(S.settings.sheet || '시트')}에 추가했어요. ${mapLink('위치 확인', st.name, e2.lat, e2.lng, e2.dest)}`, { html: true, ms: 6000 });
+      toast(`${esc(st.name)} 학생을 ${esc(sheetOf(st) || '시트')}에 추가했어요. ${mapLink('위치 확인', st.name, e2.lat, e2.lng, e2.dest)}`, { html: true, ms: 6000 });
     } catch (err) {
       say(oldApi(err) ? 'Apps Script를 새 버전으로 배포하고 웹앱도 다시 올려야 학생을 추가할 수 있어요.' : err.message);
     } finally {
@@ -1656,6 +1696,7 @@ function bindNewStudent() {
 /* ───────── 시작 ───────── */
 function init() {
   purgeOverrides();
+  S.settings.mode = mode();                                // 숨긴 '함께' 모드로 저장돼 있었으면 하원으로
   if (rollDay()) { applyDefaults(false); saveLocal(); }   // 새 날: 어제 체크 대신 오늘 기본 체크
   if (S.settings.sort === 'near') refreshHere().then(renderStudents);
   const d = new Date();

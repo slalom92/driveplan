@@ -17,7 +17,7 @@
     <h1 class="sr-only">등·하원 경로</h1>
     <div class="mode-switch" role="radiogroup" aria-label="등원 또는 하원">
       <button type="button" role="radio" data-mode="up">등원</button>
-      <button type="button" role="radio" data-mode="mix" aria-label="등원 하원 함께">함께</button>
+      <button type="button" role="radio" data-mode="mix" aria-label="등원 하원 함께" hidden>함께</button>
       <button type="button" role="radio" data-mode="down">하원</button>
     </div>
     <select id="branch" class="branch" aria-label="지점 선택" hidden></select>
@@ -199,6 +199,9 @@
   <dialog id="dlgNew">
     <form method="dialog" id="formNew">
       <h2 id="newTitle">학생 추가</h2>
+      <label id="newSheetRow" hidden>넣을 시트 탭
+        <select name="newSheet"></select>
+      </label>
       <label>이름
         <input name="name" autocomplete="off" maxlength="30" enterkeyhint="next" placeholder="예: 김민수">
       </label>
