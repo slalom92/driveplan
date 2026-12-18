@@ -40,6 +40,16 @@ const ctx = {
         const gwangju = { place_name: '광주호반베르디움6차', road_address_name: '광주 북구 첨단로 1', address_name: '광주 북구 1', x: '126.85', y: '35.21' };
         docs = qs.radius ? [hwaseong] : [gwangju, hwaseong];   // 기준 위치 근처 검색이면 화성만
       }
+      // 네이버 클라우드 Geocoding (주소 → 좌표). ctx.__geoOldHost면 새 주소는 404
+      if (url.includes('/map-geocode/v2/geocode')) {
+        if (ctx.__geoOldHost && url.includes('maps.apigw')) return { getResponseCode: () => 404, getContentText: () => '' };
+        const book = {
+          '서울 중구 세종대로 110': { roadAddress: '서울특별시 중구 세종대로 110 서울특별시청', jibunAddress: '서울특별시 중구 태평로1가 31', x: '126.9783', y: '37.5666', addressElements: [{ types: ['BUILDING_NAME'], longName: '서울특별시청' }] },
+          '화성시 산척동 770': { roadAddress: '', jibunAddress: '경기도 화성시 동탄구 산척동 770', x: '127.1069', y: '37.1675', addressElements: [] },
+        };
+        const a = ctx.__geoEmpty ? null : book[q];
+        return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ status: 'OK', addresses: a ? [a] : [] }) };
+      }
       // 네이버 지역 검색: 시·군·구를 붙인 검색어면 화성 단지만, 아니면 광주가 먼저
       if (url.includes('naverapihub') || url.includes('openapi.naver.com')) {
         const hw = { title: '동탄<b>호반베르디움6차</b>', roadAddress: '경기 화성시 동탄대로 100', address: '', mapx: url.includes('openapi') ? '1271000000' : '127.1', mapy: url.includes('openapi') ? '372000000' : '37.2' };
@@ -218,7 +228,7 @@ console.log('네이버 검색 테스트 통과');
 props.NAVER_HUB_ID = 'id'; props.NAVER_HUB_SECRET = 'sec';
 fetches.length = 0;
 r = post({ action: 'search', token: 'tok', q: '호반베르디움6차', near: { lat: 37.2, lng: 127.07, area: '화성시' } });
-assert.equal(r.engine, 'kakao+naver'); assert.equal(r.results[0].src, 'naver');
+assert.equal(r.engine, 'naver(+kakao)'); assert.equal(r.results[0].src, 'naver');
 console.log('둘 다 있을 때:', r.results.map((x) => `${x.src}:${x.label}`).join(', '));
 assert.ok(fetches[0].includes('naverapihub'), '첫 요청이 네이버여야 함');
 fetches.length = 0;
@@ -230,6 +240,39 @@ assert.equal(r.results[0].src, 'address'); assert.ok(!fetches.some((u) => decode
 console.log('네이버에 없는 도로명주소 → 카카오:', r.results[0].dest);
 delete props.NAVER_HUB_ID; delete props.NAVER_HUB_SECRET;
 console.log('네이버 우선 테스트 통과');
+
+// ───── 네이버 주소 검색(Geocoding) 기준 ─────
+props.NAVER_MAPS_ID = 'mid'; props.NAVER_MAPS_SECRET = 'msec'; props.NAVER_HUB_ID = 'id'; props.NAVER_HUB_SECRET = 'sec';
+fetches.length = 0;
+r = post({ action: 'search', token: 'tok', q: '서울 중구 세종대로 110', near: { lat: 37.2, lng: 127.07, area: '화성시' } });
+assert.ok(r.ok, r.error); console.log('네이버 주소 검색:', r.results.map((x) => `${x.src}:${x.dest}`).join(', '));
+assert.equal(r.results[0].src, 'address'); assert.equal(r.results[0].lat, 37.5666); assert.equal(r.results[0].label, '서울특별시청');
+assert.ok(fetches[0].includes('maps.apigw.ntruss.com/map-geocode') && fetches[0].includes('coordinate=127.07,37.2'), '네이버 주소 검색을 먼저, 기준 위치 근처 순');
+assert.ok(!fetches.some((u) => u.includes('dapi.kakao.com')), '네이버에서 찾으면 카카오는 안 부름');
+r = post({ action: 'geocode', token: 'tok', q: '화성시 산척동 770' });
+assert.equal(r.point.lat, 37.1675);
+// 아파트 이름은 주소 검색을 건너뛰고 네이버 지역 검색
+fetches.length = 0;
+r = post({ action: 'search', token: 'tok', q: '호반베르디움6차', near: { lat: 37.2, lng: 127.07, area: '화성시' } });
+assert.equal(r.results[0].label, '동탄호반베르디움6차'); assert.ok(!fetches.some((u) => u.includes('map-geocode')), '건물 이름은 Geocoding 안 부름');
+assert.ok(!fetches.some((u) => u.includes('dapi.kakao.com')));
+// 예전 API 주소로 자동 전환
+ctx.__geoOldHost = true; fetches.length = 0;
+r = post({ action: 'geocode', token: 'tok', q: '서울 중구 세종대로 110' });
+assert.equal(r.point.lat, 37.5666); assert.ok(fetches.some((u) => u.includes('naveropenapi.apigw.ntruss.com/map-geocode')));
+ctx.__geoOldHost = false;
+// 네이버에서 아무것도 못 찾을 때만 카카오
+fetches.length = 0;
+ctx.__geoEmpty = true;
+r = post({ action: 'search', token: 'tok', q: '서울 중구 세종대로 110', near: { lat: 37.2, lng: 127.07, area: '화성시' } });
+assert.ok(fetches.some((u) => u.includes('dapi.kakao.com')), '네이버 결과 0개 → 카카오'); assert.equal(r.results[0].lat, 37.5665);
+ctx.__geoEmpty = false;
+// 카카오 키 없이 네이버 Maps 키만
+delete props.KAKAO_REST_KEY; delete props.NAVER_HUB_ID; delete props.NAVER_HUB_SECRET;
+r = post({ action: 'search', token: 'tok', q: '서울 중구 세종대로 110' });
+assert.equal(r.engine, 'naver'); assert.equal(r.results[0].lat, 37.5666);
+props.KAKAO_REST_KEY = 'k'; delete props.NAVER_MAPS_ID; delete props.NAVER_MAPS_SECRET;
+console.log('네이버 주소 검색 테스트 통과');
 
 // ───── 이름 바꾸기 ─────
 r = post({ action: 'list', token: 'tok', sheet: '용인점' });

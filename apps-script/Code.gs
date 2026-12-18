@@ -165,6 +165,8 @@ function cleanupColumns() {
 
 /** 편집기에서 주소 검색이 되는지 시험할 때 사용 */
 function testGeocode() {
+  Logger.log('검색 엔진: ' + engineName_() + (naverMapsKeys_() ? ' · 네이버 주소 검색(Maps) 켜짐' : ' · 네이버 주소 검색(Maps) 키 없음'));
+  if (naverMapsKeys_()) Logger.log('네이버 주소 검색: ' + JSON.stringify(naverGeocode_('서울특별시 중구 세종대로 110', naverMapsKeys_())));
   Logger.log(JSON.stringify(geocode_('서울특별시 중구 세종대로 110')));
   Logger.log(JSON.stringify(searchPlaces_('호반베르디움6차', false)));
   Logger.log(JSON.stringify(WARNINGS_));
@@ -601,9 +603,15 @@ function naverKeys_() {
   return null;
 }
 
+/** 네이버 클라우드 Maps 애플리케이션 키 (Geocoding: 도로명·지번 주소 → 좌표). 지도에 쓰는 것과 같은 애플리케이션 */
+function naverMapsKeys_() {
+  const id = prop_('NAVER_MAPS_ID'), secret = prop_('NAVER_MAPS_SECRET');
+  return id && secret ? { id: id, secret: secret } : null;
+}
+
 function engineName_() {
-  const k = !!prop_('KAKAO_REST_KEY'), n = !!naverKeys_();
-  return k && n ? 'kakao+naver' : k ? 'kakao' : n ? 'naver' : 'google';
+  const n = !!(naverKeys_() || naverMapsKeys_()), k = !!prop_('KAKAO_REST_KEY');
+  return n && k ? 'naver(+kakao)' : n ? 'naver' : k ? 'kakao' : 'google';
 }
 
 /** 첫 번째(가장 그럴듯한) 결과의 좌표 */
@@ -674,6 +682,7 @@ function searchPlaces_(q, firstOnly) {
   const enough = function (n) { return firstOnly ? out.length >= 1 : out.length >= n; };
   const key = prop_('KAKAO_REST_KEY');
   const naver = naverKeys_();
+  const naverMaps = naverMapsKeys_();
   // 장소 이름 검색어 후보 (동·호수 떼기 + 띄어쓰기 변형)
   const kws = [];
   const base = stripUnit_(q);
@@ -727,11 +736,22 @@ function searchPlaces_(q, firstOnly) {
     }
   };
 
-  if (naver) {
-    // 네이버 키가 있으면 네이버(지도) 검색을 먼저, 못 찾으면 카카오 주소·장소 검색
-    naverPlaces();
-    if (key && !enough(1)) kakaoAddress();
-    if (key && !enough(1)) kakaoPlaces();
+  // 네이버 주소 검색(Geocoding): 도로명·지번 주소 → 좌표. 학원(기준 위치)에서 가까운 순
+  const naverAddress = function () {
+    // 주소처럼 보이는 것만 (…로 12, …길 3-4, …동 770 처럼 끝이 번지). 아파트·건물 이름은 지역 검색으로
+    const looksAddr = function (c) { return /(로|길|동|리|가)\s*\d+(-\d+)?(\s|$)|\d+(-\d+)?\s*(번지)?$/.test(c); };
+    const cands = addressCandidates_(q).filter(looksAddr);
+    for (let i = 0; i < cands.length && i < 3 && !enough(1); i++) {
+      (naverGeocode_(cands[i], naverMaps) || []).forEach(function (it) { push(it); });
+    }
+  };
+
+  if (naver || naverMaps) {
+    // 네이버 기준: 주소(Geocoding) → 장소 이름(지역 검색). 네이버에서 하나도 못 찾았을 때만 카카오
+    if (naverMaps) naverAddress();
+    if (naver && (!enough(1) || !firstOnly)) naverPlaces();
+    if (key && !out.length) kakaoAddress();
+    if (key && !out.length) kakaoPlaces();
   } else if (key) {
     kakaoAddress();
     if (!enough(1) || !firstOnly) kakaoPlaces();
@@ -783,6 +803,35 @@ function naverLocal_(query, k) {
     if (Math.abs(lng) > 1000) { lng = lng / 1e7; lat = lat / 1e7; }
     return { label: clean(it.title), address: clean(it.roadAddress || it.address), lat: lat, lng: lng, src: 'naver' };
   }).filter(function (p) { return p.lat > 33 && p.lat < 39.5 && p.lng > 124 && p.lng < 132; });
+}
+
+/**
+ * 네이버 클라우드 Maps Geocoding. 주소 → [{ label(건물명), address, lat, lng, src:'address' }] / 오류면 null
+ * 기준 위치(NEAR_)가 있으면 가까운 순으로 받음
+ */
+function naverGeocode_(query, k) {
+  let qs = 'query=' + encodeURIComponent(query) + '&count=5';
+  if (NEAR_) qs += '&coordinate=' + NEAR_.lng + ',' + NEAR_.lat;
+  const headers = { 'x-ncp-apigw-api-key-id': k.id, 'x-ncp-apigw-api-key': k.secret, Accept: 'application/json' };
+  let res = null, code = 0;
+  // 새 주소(maps.apigw) → 예전 주소(naveropenapi.apigw) 순서로 시도
+  const hosts = ['https://maps.apigw.ntruss.com', 'https://naveropenapi.apigw.ntruss.com'];
+  for (let i = 0; i < hosts.length; i++) {
+    res = UrlFetchApp.fetch(hosts[i] + '/map-geocode/v2/geocode?' + qs, { headers: headers, muteHttpExceptions: true });
+    code = res.getResponseCode();
+    if (code === 200) break;
+  }
+  if (code !== 200) {
+    warn_('네이버 주소 검색 오류(HTTP ' + code + '). 네이버 클라우드 Maps 애플리케이션에서 Geocoding을 켰는지, NAVER_MAPS_ID·NAVER_MAPS_SECRET이 맞는지 확인하세요.');
+    return null;
+  }
+  const body = JSON.parse(res.getContentText());
+  return (body.addresses || []).map(function (a) {
+    const bld = (a.addressElements || []).filter(function (e) {
+      return (e.types || []).indexOf('BUILDING_NAME') >= 0;
+    }).map(function (e) { return e.longName; })[0] || '';
+    return { label: bld, address: a.roadAddress || a.jibunAddress, lat: Number(a.y), lng: Number(a.x), src: 'address' };
+  }).filter(function (p) { return p.address && p.lat > 33 && p.lat < 39.5 && p.lng > 124 && p.lng < 132; });
 }
 
 /** 카카오 로컬 API (type: address | keyword). 오류면 null */
