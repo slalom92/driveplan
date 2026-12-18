@@ -8,7 +8,7 @@ function localApi(env) {
     for await (const c of req) chunks.push(c);
     let body = null;
     try { body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'); } catch { /* 잘못된 본문 */ }
-    const r = await handleSheet({ method: req.method, body, password: req.headers['x-app-password'], env });
+    const r = await handleSheet({ method: req.method, body, password: req.headers['x-app-password'], editPassword: req.headers['x-edit-password'], env });
     res.statusCode = r.status;
     res.setHeader('content-type', 'application/json; charset=utf-8');
     res.end(JSON.stringify(r.json));

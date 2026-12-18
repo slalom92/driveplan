@@ -11,6 +11,7 @@ export default async function handler(req, res) {
     method: req.method,
     body,
     password: req.headers['x-app-password'],
+    editPassword: req.headers['x-edit-password'],
     env: process.env,
   });
   res.setHeader('Cache-Control', 'no-store');

@@ -152,13 +152,22 @@ const oldApi = (err) => /알 수 없는 요청|잘못된 요청/.test(err.messag
  * 같은 사이트의 서버 함수(/api/sheet)를 호출합니다.
  * Apps Script URL과 토큰은 서버 환경변수에만 있고 브라우저로는 내려오지 않습니다.
  */
+/* 관리자 비밀번호 (학생 이름·주소 수정, 삭제, 등록할 때). 기기에 저장하지 않고 입력 후 10분만 기억 */
+const EDIT_ACTIONS = new Set(['updateDest', 'addStudent', 'deleteStudent', 'renameStudent']);
+const EDIT_PW_MS = 10 * 60 * 1000;
+let editPw = null;            // { value, at }
+const currentEditPw = () => (editPw && Date.now() - editPw.at < EDIT_PW_MS ? editPw.value : '');
+
 async function api(action, payload = {}, retried = false) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 60000);
+  const isEdit = EDIT_ACTIONS.has(action);
   try {
     const headers = { 'content-type': 'application/json' };
-    const pw = store.get('hawon.pw', '');
+    const pw = store.get('hawon.pw', '');       // (선택) 앱 전체 비밀번호 VIEW_PASSWORD — 기기에 기억
     if (pw) headers['x-app-password'] = pw;
+    const epw = isEdit ? currentEditPw() : '';
+    if (epw) headers['x-edit-password'] = epw;
     // near: 주소를 찾을 때 이 근처(학원 → 현재 위치)를 먼저 찾도록 서버에 알려줌
     const res = await fetch('/api/sheet', { method: 'POST', headers, body: JSON.stringify({ action, near: nearPoint(), ...payload }), signal: ctrl.signal });
     let data;
@@ -166,6 +175,15 @@ async function api(action, payload = {}, retried = false) {
       throw new Error(res.status === 404
         ? '서버 함수(/api/sheet)를 찾지 못했어요. npm run dev 또는 Vercel 배포 주소로 열어 주세요.'
         : `서버 응답을 읽지 못했어요 (HTTP ${res.status}).`);
+    }
+    if (res.status === 401 && data.needPassword && data.scope === 'edit') {
+      editPw = null;
+      if (!retried) {
+        const input = await askPassword(!!epw, 'edit');
+        if (input) { editPw = { value: input, at: Date.now() }; return api(action, payload, true); }
+        throw new Error('비밀번호를 입력하지 않아 저장하지 않았어요.');
+      }
+      throw new Error('비밀번호가 틀려서 저장하지 않았어요.');
     }
     if (res.status === 401 && data.needPassword) {
       if (pw) store.set('hawon.pw', '');       // 틀린 비밀번호는 지워서 다음에 다시 묻게 함
@@ -182,6 +200,7 @@ async function api(action, payload = {}, retried = false) {
       }
       throw new Error(data.error || '알 수 없는 오류');
     }
+    if (isEdit && epw) editPw = { value: epw, at: Date.now() };   // 쓸 때마다 10분 연장
     if (data.warnings && data.warnings.length) toast(data.warnings.join('\n'), { ms: 6000 });
     return data;
   } catch (e) {
@@ -198,13 +217,16 @@ async function api(action, payload = {}, retried = false) {
  * 여러 요청이 동시에 비밀번호를 물어도 창은 하나만 띄움
  */
 let pwAsk = null;
-function askPassword(wrong) {
+function askPassword(wrong, scope = 'view') {
   if (pwAsk) return pwAsk;
   const dlg = $('#dlgPw');
   const form = $('#formPw');
+  $('#pwTitle').textContent = scope === 'edit' ? '관리자 비밀번호' : '비밀번호';
   $('#pwHint').textContent = wrong
     ? '비밀번호가 틀렸어요. 다시 입력하세요.'
-    : '이 앱은 비밀번호로 잠겨 있어요. 한 번 입력하면 이 기기에 기억돼요.';
+    : scope === 'edit'
+      ? '학생 이름·주소 수정, 삭제, 등록은 비밀번호가 필요해요. 입력하면 10분 동안 다시 묻지 않아요.'
+      : '이 앱은 비밀번호로 잠겨 있어요. 한 번 입력하면 이 기기에 기억돼요.';
   form.pw.value = '';
   busy();
   pwAsk = new Promise((resolve) => {
