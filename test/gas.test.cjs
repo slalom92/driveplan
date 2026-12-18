@@ -64,7 +64,8 @@ const ctx = {
   Maps: { newGeocoder: () => ({ setRegion() { return this; }, setLanguage() { return this; }, geocode: () => ({ status: 'ZERO_RESULTS', results: [] }) }) },
   LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },
   ContentService: { createTextOutput: (s) => ({ s, setMimeType() { return JSON.parse(s); } }), MimeType: { JSON: 'json' } },
-  Utilities: { getUuid: () => 'u-u-i-d' }, Logger: { log: console.log }, console,
+  Utilities: { getUuid: () => 'u-u-i-d',
+    formatDate: (d, tz, f) => new Intl.DateTimeFormat('sv-SE', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(d) }, Logger: { log: console.log }, console,
 };
 vm.createContext(ctx); vm.runInContext(fs.readFileSync('apps-script/Code.gs', 'utf8'), ctx);
 const C = (sh, name) => sh.data[0].indexOf(name);   // 헤더 이름 → 0부터 시작하는 열 번호
@@ -339,4 +340,22 @@ console.log('등원지 지우기 테스트 통과');
   const u = post({ action: 'save', token: 'tok', sheet: '정리점', mode: 'up', checked: [] });
   assert.equal(u.column, '등원승차'); assert.equal(sh.data[1][C(sh, '등원승차')], 'X');
   console.log('저장 위치 응답 테스트 통과');
+}
+
+// 오늘 저장 여부 (운행기록 기준): 웹앱의 기본 체크에 씀
+{
+  const log = ss.getSheetByName('운행기록');
+  let q = post({ action: 'list', token: 'tok', sheet: '정리점' });
+  assert.equal(q.today.down, true, '정리점은 앞에서 하원 저장');
+  log.data.forEach((r, i) => { if (i > 0) r[0] = new Date(Date.now() - 86400000 * 2); });   // 앞 기록은 이틀 전으로
+  q = post({ action: 'list', token: 'tok', sheet: '용인점' });
+  assert.ok(q.ok, q.error); assert.match(q.date, /^\d{4}-\d{2}-\d{2}$/);
+  assert.deepEqual({ ...q.today }, { up: false, down: false }, '어제 이전 기록은 오늘로 치지 않음');
+  const yo = q.students;
+  post({ action: 'save', token: 'tok', sheet: '용인점', mode: 'up', checked: [{ row: yo[0].row, name: yo[0].name }] });
+  q = post({ action: 'list', token: 'tok', sheet: '용인점' });
+  assert.deepEqual({ ...q.today }, { up: true, down: false });
+  q = post({ action: 'list', token: 'tok', sheet: '수원점' });
+  assert.deepEqual({ ...q.today }, { up: false, down: false }, '다른 지점 기록은 안 섞임');
+  console.log('오늘 저장 여부 테스트 통과');
 }

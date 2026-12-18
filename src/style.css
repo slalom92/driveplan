@@ -53,6 +53,7 @@ body[data-mode="mix"] #formNew .check input { accent-color: #b98a00; }
 .stop .info i.k.up { background: #57d68d; color: #10301d; }
 .warn-tag { background: color-mix(in srgb, var(--danger) 20%, var(--card)) !important; color: var(--danger); }
 .map-btn { min-height: 44px; font-size: 15px; }
+.check-hint { margin: 0 16px 8px; font-size: 14px; color: var(--sub); }
 .addr-tools { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .addr-tools .map-btn { min-width: 0; padding: 0 8px; }
 #formNew .row .chip { white-space: nowrap; }

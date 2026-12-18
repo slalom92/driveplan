@@ -37,6 +37,9 @@ const S = {
   overrides: store.get('hawon.overrides', {}),  // { 지점: { up|down: { 학생키: {dest, lat, lng, date} } } } — 오늘만 쓰는 주소
   hasUpDest: false,
   search: '',
+  // 지점별 오늘 저장 여부 { 지점: { date, up, down } } — 등원은 처음엔 전체, 하원은 오늘 등원한 아이를 기본 체크
+  savedToday: store.get('hawon.savedToday', {}),
+  day: store.get('hawon.day', ''),
 };
 const saveLocal = () => {
   store.set('hawon.settings', S.settings);
@@ -47,6 +50,8 @@ const saveLocal = () => {
   store.set('hawon.sheets', S.sheets);
   store.set('hawon.cache', S.cache);
   store.set('hawon.overrides', S.overrides);
+  store.set('hawon.savedToday', S.savedToday);
+  store.set('hawon.day', S.day);
 };
 
 /* ───────── 모드(등원 / 함께 / 하원) ───────── */
@@ -504,6 +509,7 @@ function applyModeUI() {
 function setMode(m) {
   if (m === mode()) return;
   S.settings.mode = m;
+  resolveMixDefaults();
   saveLocal();
   applyModeUI();
   renderStudents();
@@ -516,6 +522,63 @@ function setMode(m) {
     mix: '내릴 아이와 태울 아이를 함께 골라, 한 번에 돌고 학원으로 돌아오는 경로를 만들어요.',
   }[m];
   toast(`${L()} 모드예요. ${how}`);
+}
+
+/* ───────── 기본 체크 ─────────
+ * 등원: 오늘 등원을 아직 저장 안 했으면 전체 체크, 저장했으면 저장한 대로
+ * 하원: 오늘 하원을 저장했으면 저장한 대로, 아니면 오늘 등원한(등원 저장한) 아이들
+ * 손으로 바꾼 체크(dirty)는 그날 안에서는 그대로 둠. 날짜가 바뀌면 다시 기본값
+ */
+const localDay = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+function todayOf(sheet = S.settings.sheet) {
+  const t = S.savedToday[sheet];
+  return t && t.date === localDay() ? t : { date: localDay(), up: false, down: false };
+}
+function markSaved(m, sheet = S.settings.sheet) {
+  S.savedToday[sheet] = { ...todayOf(sheet), [m]: true };
+}
+/** 날짜가 바뀌었으면 어제 손으로 고친 체크는 버림 */
+function rollDay() {
+  if (S.day === localDay()) return false;
+  S.day = localDay();
+  S.dirty = { up: false, down: false };
+  for (const k of Object.keys(S.savedToday)) if (S.savedToday[k].date !== S.day) delete S.savedToday[k];
+  return true;
+}
+function defaultChecks(m) {
+  const t = todayOf();
+  const keys = (pred) => new Set(S.students.filter(pred).map(keyOf));
+  if (m === 'up') return t.up ? keys((s) => s.boardedUp) : keys(() => true);
+  if (t.down) return keys((s) => s.boarded);
+  return t.up ? keys((s) => s.boardedUp) : new Set();
+}
+/** 함께 모드: 기본 체크끼리 겹치면(하원할 아이가 등원에도 체크) 하원을 남김 */
+function resolveMixDefaults() {
+  if (!isMix() || S.dirty.up) return;
+  for (const k of S.checks.down) S.checks.up.delete(k);
+}
+function applyDefaults(keepDirty = true) {
+  const exists = new Set(S.students.map(keyOf));
+  for (const m of MODES) {
+    if (keepDirty && S.dirty[m]) S.checks[m] = new Set([...S.checks[m]].filter((k) => exists.has(k)));
+    else { S.checks[m] = defaultChecks(m); S.dirty[m] = false; }
+  }
+  resolveMixDefaults();
+}
+/** 목록 위 안내: 왜 이렇게 체크돼 있는지 */
+function checkHintText() {
+  if (isMix() || !S.students.length) return '';
+  const m = mode();
+  if (S.dirty[m]) return '';
+  const t = todayOf();
+  if (m === 'up') return t.up ? '오늘 저장한 등원 체크예요.' : '오늘 첫 등원이라 전체를 체크해 두었어요. 안 타는 아이만 해제하세요.';
+  if (t.down) return '오늘 저장한 하원 체크예요.';
+  return t.up
+    ? `오늘 등원한 ${S.students.filter((s) => s.boardedUp).length}명을 체크해 두었어요.`
+    : '오늘 등원 기록이 없어 체크된 아이가 없어요. 탈 아이를 골라 주세요.';
 }
 
 /* ───────── 학생 목록 ───────── */
@@ -535,18 +598,16 @@ async function loadStudents({ quiet = false } = {}) {
     S.sheets = data.sheets || [];
     S.hasUpDest = !!data.hasUpDest;
     S.students = data.students;
+    rollDay();
+    // 서버(운행기록)가 알려 준 오늘 저장 여부. 이 기기에서 저장한 기록과 합침
+    if (data.today && S.settings.sheet && data.date === localDay()) {
+      const t = todayOf();
+      S.savedToday[S.settings.sheet] = { date: localDay(), up: t.up || !!data.today.up, down: t.down || !!data.today.down };
+    }
     if (S.settings.sheet) S.cache[S.settings.sheet] = data.students;
     for (const k of Object.keys(S.cache)) if (!S.sheets.includes(k)) delete S.cache[k];
     renderBranches();
-    const exists = new Set(S.students.map(keyOf));
-    for (const m of MODES) {
-      if (S.dirty[m] && !switched) {
-        S.checks[m] = new Set([...S.checks[m]].filter((k) => exists.has(k)));
-      } else {
-        S.checks[m] = new Set(S.students.filter((s) => boardedOf(s, m)).map(keyOf));
-        S.dirty[m] = false;
-      }
-    }
+    applyDefaults(!switched);
     saveLocal();
     renderStudents();
   } catch (e) {
@@ -580,7 +641,8 @@ function changeBranch(name) {
   const cached = S.cache[name];
   S.settings.sheet = name;
   S.students = cached || [];
-  for (const m of MODES) { S.checks[m] = new Set(S.students.filter((s) => boardedOf(s, m)).map(keyOf)); S.dirty[m] = false; }
+  rollDay();
+  applyDefaults(false);
   S.search = '';
   $('#search').value = '';
   saveLocal();
@@ -611,6 +673,9 @@ function renderStudents() {
   else if (!S.students.length) showListMsg('시트에 학생이 없어요. "학원생 이름"과 "하원지" 열을 확인하세요.');
   else if (bad.length) showListMsg(`${L()} 주소를 찾지 못한 학생: ${bad.map((s) => s.name).join(', ')}\n각 학생의 [수정] 버튼으로 바로 고칠 수 있어요.`, true);
   else showListMsg('');
+  const hint = checkHintText();
+  $('#checkHint').hidden = !hint;
+  $('#checkHint').textContent = hint;
 
   const set = checked();
   $('#studentList').innerHTML = list.map((orig) => {
@@ -687,6 +752,9 @@ async function saveBoarding(m = mode()) {
   const res = await api('save', { checked: list, sheet: S.settings.sheet, mode: m });
   S.dirty[m] = false;
   S.students.forEach((s) => { if (m === 'up') s.boardedUp = set.has(keyOf(s)); else s.boarded = set.has(keyOf(s)); });
+  markSaved(m, res.sheet || S.settings.sheet);
+  // 등원을 저장하면 하원 기본 체크도 '오늘 등원한 아이'로 바로 맞춤 (하원을 손대지 않았을 때)
+  if (m === 'up' && !S.dirty.down && !todayOf().down) S.checks.down = new Set(set);
   saveLocal();
   return [{ m, n: list.length, sheet: res.sheet, column: res.column }];
 }
@@ -1588,6 +1656,7 @@ function bindNewStudent() {
 /* ───────── 시작 ───────── */
 function init() {
   purgeOverrides();
+  if (rollDay()) { applyDefaults(false); saveLocal(); }   // 새 날: 어제 체크 대신 오늘 기본 체크
   if (S.settings.sort === 'near') refreshHere().then(renderStudents);
   const d = new Date();
   $('#today').textContent = `${d.getMonth() + 1}월 ${d.getDate()}일 (${'일월화수목금토'[d.getDay()]})`;

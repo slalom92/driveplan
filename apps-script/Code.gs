@@ -30,6 +30,7 @@ const CONFIG = {
   BOARD_YES: 'O',
   BOARD_NO: 'X',
   LOG_SHEET: '운행기록',
+  TZ: 'Asia/Seoul',            // '오늘' 기준 시간대
   ARCHIVE_SHEET: '삭제된 학생',  // 웹앱에서 지운 학생을 보관 (실수로 지웠을 때 복구용)
   MAX_GEOCODE_PER_REQUEST: 60,
 };
@@ -327,8 +328,36 @@ function listStudents_(sheetName) {
     sheets: branchSheets_(sh.getParent()).map(function (x) { return x.getName(); }),
     hasUpDest: !!cols.upDest,
     students: students,
+    today: todaySaves_(sh),      // 오늘 이 지점에서 등원/하원 체크를 저장했는지 (웹앱의 기본 체크에 씀)
+    date: today_(),
     updatedAt: new Date().toISOString(),
   };
+}
+
+function today_() {
+  return Utilities.formatDate(new Date(), CONFIG.TZ, 'yyyy-MM-dd');
+}
+
+/** 운행기록에서 오늘 이 지점의 저장 여부 → { up: bool, down: bool } */
+function todaySaves_(sh) {
+  const out = { up: false, down: false };
+  const log = sh.getParent().getSheetByName(CONFIG.LOG_SHEET);
+  if (!log || log.getLastRow() < 2) return out;
+  const head = log.getRange(1, 1, 1, 3).getValues()[0].map(function (v) { return String(v).trim(); });
+  if (head[1] !== '지점' || head[2] !== '구분') return out;
+  const last = log.getLastRow();
+  const from = Math.max(2, last - 499);                 // 최근 500줄만
+  const day = today_();
+  const rows = log.getRange(from, 1, last - from + 1, 3).getValues();
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const d = rows[i][0];
+    if (!(d instanceof Date) || Utilities.formatDate(d, CONFIG.TZ, 'yyyy-MM-dd') !== day) continue;
+    if (String(rows[i][1]).trim() !== sh.getName()) continue;
+    const kind = String(rows[i][2]).trim();
+    if (kind === MODE_LABEL.up) out.up = true;
+    if (kind === MODE_LABEL.down) out.down = true;
+  }
+  return out;
 }
 
 /**
