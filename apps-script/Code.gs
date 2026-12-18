@@ -354,9 +354,9 @@ function today_() {
   return Utilities.formatDate(new Date(), CONFIG.TZ, 'yyyy-MM-dd');
 }
 
-/** 운행기록에서 오늘 이 지점의 저장 여부 → { up: bool, down: bool } */
+/** 운행기록에서 오늘 이 지점의 저장 여부와 마지막 저장 시각(ms) → { up, down, upAt, downAt } */
 function todaySaves_(sh) {
-  const out = { up: false, down: false };
+  const out = { up: false, down: false, upAt: 0, downAt: 0 };
   const log = sh.getParent().getSheetByName(CONFIG.LOG_SHEET);
   if (!log || log.getLastRow() < 2) return out;
   const head = log.getRange(1, 1, 1, 3).getValues()[0].map(function (v) { return String(v).trim(); });
@@ -370,8 +370,9 @@ function todaySaves_(sh) {
     if (!(d instanceof Date) || Utilities.formatDate(d, CONFIG.TZ, 'yyyy-MM-dd') !== day) continue;
     if (String(rows[i][1]).trim() !== sh.getName()) continue;
     const kind = String(rows[i][2]).trim();
-    if (kind === MODE_LABEL.up) out.up = true;
-    if (kind === MODE_LABEL.down) out.down = true;
+    const at = d.getTime();
+    if (kind === MODE_LABEL.up) { out.up = true; out.upAt = Math.max(out.upAt, at); }
+    if (kind === MODE_LABEL.down) { out.down = true; out.downAt = Math.max(out.downAt, at); }
   }
   return out;
 }

@@ -568,8 +568,10 @@ function todayOf(sheet = S.settings.sheet) {
   return t && t.date === localDay() ? t : { date: localDay(), up: false, down: false };
 }
 function markSaved(m, sheet = S.settings.sheet) {
-  S.savedToday[sheet] = { ...todayOf(sheet), [m]: true };
+  S.savedToday[sheet] = { ...todayOf(sheet), [m]: true, [`${m}At`]: Date.now() };
 }
+/** 하원 기본 체크를 '저장한 하원'으로 할지: 오늘 하원을 저장했고, 그 뒤에 등원을 새로 저장하지 않았을 때만 */
+const downIsLatest = (t) => t.down && (!t.up || (t.downAt || 0) >= (t.upAt || 0));
 /** 날짜가 바뀌었으면 어제 손으로 고친 체크는 버림 */
 function rollDay() {
   if (S.day === localDay()) return false;
@@ -582,8 +584,8 @@ function rollDay() {
 function defaultOn(s, m) {
   const t = todayOf(sheetOf(s));
   if (m === 'up') return t.up ? !!s.boardedUp : true;
-  if (t.down) return !!s.boarded;
-  return t.up ? !!s.boardedUp : false;
+  if (downIsLatest(t)) return !!s.boarded;              // 마지막 저장이 하원 → 저장한 하원 체크
+  return t.up ? !!s.boardedUp : false;                  // 마지막 저장이 등원 → 등원한 아이들
 }
 function defaultChecks(m) {
   return new Set(S.students.filter((s) => defaultOn(s, m)).map(keyOf));
@@ -610,11 +612,11 @@ function checkHintText() {
     const ts = [...new Set(S.students.map(sheetOf))].map((n) => todayOf(n));
     if (m === 'up') return ts.some((x) => x.up) ? '등원을 저장한 반은 저장한 대로, 아직 안 한 반은 전체를 체크해 두었어요.' : '오늘 첫 등원이라 전체를 체크해 두었어요. 안 타는 아이만 해제하세요.';
     const n = S.checks.down.size;
-    return n ? `오늘 등원한 아이(하원을 저장한 반은 저장한 대로) ${n}명을 체크해 두었어요.` : '오늘 등원 기록이 없어 체크된 아이가 없어요. 탈 아이를 골라 주세요.';
+    return n ? `오늘 등원한 아이(등원 뒤에 하원을 저장한 반은 저장한 대로) ${n}명을 체크해 두었어요.` : '오늘 등원 기록이 없어 체크된 아이가 없어요. 탈 아이를 골라 주세요.';
   }
   const t = todayOf();
   if (m === 'up') return t.up ? '오늘 저장한 등원 체크예요.' : '오늘 첫 등원이라 전체를 체크해 두었어요. 안 타는 아이만 해제하세요.';
-  if (t.down) return '오늘 저장한 하원 체크예요.';
+  if (downIsLatest(t)) return '오늘 저장한 하원 체크예요.';
   return t.up
     ? `오늘 등원한 ${S.students.filter((s) => s.boardedUp).length}명을 체크해 두었어요.`
     : '오늘 등원 기록이 없어 체크된 아이가 없어요. 탈 아이를 골라 주세요.';
@@ -643,7 +645,10 @@ async function loadStudents({ quiet = false } = {}) {
       const by = data.todayBy || (data.today && S.settings.sheet && !isAll() ? { [S.settings.sheet]: data.today } : {});
       for (const [n, x] of Object.entries(by)) {
         const t = todayOf(n);
-        S.savedToday[n] = { date: localDay(), up: t.up || !!x.up, down: t.down || !!x.down };
+        S.savedToday[n] = {
+          date: localDay(), up: t.up || !!x.up, down: t.down || !!x.down,
+          upAt: Math.max(t.upAt || 0, x.upAt || 0), downAt: Math.max(t.downAt || 0, x.downAt || 0),
+        };
       }
     }
     if (S.settings.sheet) S.cache[S.settings.sheet] = data.students;
@@ -807,8 +812,8 @@ async function saveBoarding(m = mode()) {
     done.push({ m, n: list.length, sheet: res.sheet, column: res.column });
   }
   S.dirty[m] = false;
-  // 등원을 저장하면 하원 기본 체크도 '오늘 등원한 아이'로 바로 맞춤 (하원을 손대지 않았을 때)
-  if (m === 'up' && !S.dirty.down) S.checks.down = defaultChecks('down');
+  // 등원을 저장하면 하원 체크를 '방금 등원한 아이'로 바로 맞춤 (전에 하원을 저장했거나 손댔어도 새 등원이 기준)
+  if (m === 'up') { S.checks.down = defaultChecks('down'); S.dirty.down = false; }
   saveLocal();
   return done;
 }
