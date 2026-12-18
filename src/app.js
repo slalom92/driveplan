@@ -738,10 +738,9 @@ function renderStudents() {
     const badge = s.override
       ? '<span class="badge-today">오늘만</span>'
       : (isUp() && s.addrKind === 'upDest' ? '<span class="badge-up">등원지</span>' : '');
-    const sep = !isUp() && orig.upDest ? '<span class="badge-sep" title="등원 위치가 따로 있어요">등원 따로</span>' : '';
     return `<li class="stu${on ? ' on' : ''}">
       <label><input type="checkbox" data-key="${esc(k)}"${on ? ' checked' : ''}>
-        <span class="name">${esc(s.name)}${sep}${tabBadge(orig)}${distText(s)}</span>
+        <span class="name">${esc(s.name)}${tabBadge(orig)}${distText(s)}</span>
         <span class="dest${s.lat == null ? ' bad' : ''}">${badge}${esc(s.dest || '주소 없음')}${s.lat == null ? ' · 위치 못 찾음' : ''}</span>
       </label><button type="button" class="edit" data-edit="${esc(k)}" aria-label="${esc(s.name)} 수정">수정</button>${map}</li>`;
   }).join('') + (S.sheets.length || S.students.length
